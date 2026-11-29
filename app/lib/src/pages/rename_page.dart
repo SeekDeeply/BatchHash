@@ -669,6 +669,10 @@ class _RenamePageState extends State<RenamePage> {
                   ],
                   if (plan != null) ...<Widget>[
                     const SizedBox(height: 20),
+                    // Title and counts share one row; the permission notice
+                    // gets its own line. Cramming all three into a single Row
+                    // squeezed the title into a vertical stack of characters on a
+                    // narrow phone and overlapped it with the red notice.
                     Row(
                       children: <Widget>[
                         Expanded(
@@ -687,25 +691,38 @@ class _RenamePageState extends State<RenamePage> {
                           ),
                           style: theme.textTheme.bodySmall,
                         ),
-                        // Permission failures are called out on their own: the
-                        // files are present and unchanged, so the user can fix
-                        // this by granting access rather than by editing names.
-                        if (plan.noPermissionCount > 0) ...<Widget>[
-                          const SizedBox(height: 4),
-                          Text(
-                            context.strings(
-                              'rename.noPermissionNotice',
-                              args: <String, String>{
-                                'count': '${plan.noPermissionCount}',
-                              },
-                            ),
-                            style: theme.textTheme.bodySmall?.copyWith(
-                              color: scheme.error,
+                      ],
+                    ),
+                    // Permission failures are called out on their own: the files
+                    // are present and unchanged, so the user can fix this by
+                    // granting access rather than by editing names.
+                    if (plan.noPermissionCount > 0) ...<Widget>[
+                      const SizedBox(height: 6),
+                      Row(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: <Widget>[
+                          Icon(
+                            Icons.lock_outline,
+                            size: 14,
+                            color: scheme.error,
+                          ),
+                          const SizedBox(width: 6),
+                          Expanded(
+                            child: Text(
+                              context.strings(
+                                'rename.noPermissionNotice',
+                                args: <String, String>{
+                                  'count': '${plan.noPermissionCount}',
+                                },
+                              ),
+                              style: theme.textTheme.bodySmall?.copyWith(
+                                color: scheme.error,
+                              ),
                             ),
                           ),
                         ],
-                      ],
-                    ),
+                      ),
+                    ],
                     const SizedBox(height: 8),
                     Card(
                       child: Column(

@@ -180,6 +180,53 @@ class SafBridge {
       // No native side, so nothing was ever opened.
     }
   }
+  /// Rename documents inside [treeUri].
+  ///
+  /// A shared-storage document has no POSIX path this app may rename, so the
+  /// provider does it. Each item is attempted independently: a provider can
+  /// refuse one document while the rest succeed, and the caller needs to know
+  /// which.
+  static Future<List<SafRenameResult>> renameDocuments({
+    required String treeUri,
+    required List<SafRenameRequest> documents,
+  }) async {
+    if (documents.isEmpty) {
+      return const <SafRenameResult>[];
+    }
+    try {
+      final List<Object?>? raw = await _channel.invokeListMethod<Object?>(
+        'renameDocuments',
+        <String, Object?>{
+          'uri': treeUri,
+          'documents': <Map<String, String>>[
+            for (final SafRenameRequest request in documents)
+              <String, String>{
+                'path': request.path,
+                'document_id': request.documentId,
+                'new_name': request.newName,
+              },
+          ],
+        },
+      );
+      if (raw == null) {
+        return const <SafRenameResult>[];
+      }
+      return <SafRenameResult>[
+        for (final Object? item in raw)
+          if (item is Map)
+            SafRenameResult(
+              path: '${item['path'] ?? ''}',
+              ok: item['ok'] == true,
+              documentId: '${item['document_id'] ?? ''}',
+              errorKind: item['error'] as String?,
+              message: item['message'] as String?,
+            ),
+      ];
+    } on PlatformException catch (error) {
+      throw SafException(error.code, error.message);
+    }
+  }
+
   /// Walk [treeUri] and return every node, directories included.
   ///
   /// [maxDepth] bounds how many levels of subdirectories below the root are
@@ -280,4 +327,48 @@ List<List<T>> chunk<T>(List<T> items, int size) {
         start + size > items.length ? items.length : start + size,
       ),
   ];
+}
+
+/// One document to rename.
+class SafRenameRequest {
+  const SafRenameRequest({
+    required this.path,
+    required this.documentId,
+    required this.newName,
+  });
+
+  /// Root-relative path, used only to match the result back to its entry.
+  final String path;
+
+  /// Provider document id of the document to rename.
+  final String documentId;
+
+  /// The new display name, including the extension.
+  final String newName;
+}
+
+/// Outcome of one [SafBridge.renameDocuments] item.
+class SafRenameResult {
+  const SafRenameResult({
+    required this.path,
+    required this.ok,
+    this.documentId = '',
+    this.errorKind,
+    this.message,
+  });
+
+  final String path;
+  final bool ok;
+
+  /// Document id after the rename.
+  ///
+  /// Not always the same as before: some providers mint a new id, so the old one
+  /// must not be reused to address the file.
+  final String documentId;
+
+  /// Machine-readable failure kind, null on success.
+  final String? errorKind;
+
+  /// Human-readable detail, null on success.
+  final String? message;
 }

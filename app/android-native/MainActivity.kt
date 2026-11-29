@@ -9,6 +9,7 @@ import java.util.concurrent.Executors
 import android.os.ParcelFileDescriptor
 import android.net.Uri
 import android.provider.DocumentsContract
+import java.io.FileNotFoundException
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
@@ -75,9 +76,15 @@ class MainActivity : FlutterActivity() {
                             null,
                         )
                         pendingResult = result
+                        // WRITE as well as READ: renaming a document needs the
+                        // write grant, and a tree picked with read-only access
+                        // cannot be renamed later. The user sees one prompt either
+                        // way, so asking for both costs nothing and avoids a
+                        // second trip through the picker.
                         val intent = Intent(Intent.ACTION_OPEN_DOCUMENT_TREE).apply {
                             addFlags(
                                 Intent.FLAG_GRANT_READ_URI_PERMISSION or
+                                    Intent.FLAG_GRANT_WRITE_URI_PERMISSION or
                                     Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION,
                             )
                         }
@@ -184,6 +191,42 @@ class MainActivity : FlutterActivity() {
                             }
                         } else {
                             result.success(null)
+                        }
+                    }
+
+                    // Renames documents inside a granted tree. The tree URI is
+                    // the grant; each item carries its provider document id and
+                    // the new display name. Results are per item so a single
+                    // rejected file does not hide the rest.
+                    "renameDocuments" -> {
+                        val uri = call.argument<String>("uri")
+                        val documents =
+                            call.argument<List<Map<String, String>>>("documents")
+                        if (uri.isNullOrEmpty() || documents == null) {
+                            result.error(
+                                "BAD_ARGS",
+                                "uri and documents are required",
+                                null,
+                            )
+                            return@setMethodCallHandler
+                        }
+                        ioExecutor.execute {
+                            try {
+                                val renamed = renameDocuments(Uri.parse(uri), documents)
+                                mainHandler.post { result.success(renamed) }
+                            } catch (error: SecurityException) {
+                                mainHandler.post {
+                                    result.error(
+                                        "PERMISSION_REVOKED",
+                                        "the folder permission was withdrawn",
+                                        null,
+                                    )
+                                }
+                            } catch (error: Exception) {
+                                mainHandler.post {
+                                    result.error("RENAME_FAILED", error.message, null)
+                                }
+                            }
                         }
                     }
 
@@ -412,5 +455,107 @@ class MainActivity : FlutterActivity() {
                 // hash run over.
             }
         }
+    }
+
+    /**
+     * Rename documents inside a granted tree.
+     *
+     * Renaming through the provider is the only way: a shared-storage file has no
+     * POSIX path this app may rename, so `std::fs::rename` cannot reach it. Each
+     * item is attempted independently and reports its own outcome, because a
+     * provider can refuse one document (read-only mount, name clash) while the
+     * rest succeed.
+     *
+     * The new document id is returned on success: some providers mint a new id
+     * for the renamed document, so the caller cannot assume the old one still
+     * addresses it.
+     */
+    private fun renameDocuments(
+        treeUri: Uri,
+        documents: List<Map<String, String>>,
+    ): List<Map<String, Any?>> {
+        val results = ArrayList<Map<String, Any?>>(documents.size)
+        for (document in documents) {
+            val documentId = document["document_id"]
+            val newName = document["new_name"]
+            val path = document["path"] ?: ""
+            if (documentId.isNullOrEmpty() || newName.isNullOrEmpty()) {
+                results.add(
+                    mapOf<String, Any?>(
+                        "path" to path,
+                        "ok" to false,
+                        "error" to "BAD_ARGS",
+                        "message" to "document_id and new_name are required",
+                    ),
+                )
+                continue
+            }
+            try {
+                val documentUri =
+                    DocumentsContract.buildDocumentUriUsingTree(treeUri, documentId)
+                val renamedUri = DocumentsContract.renameDocument(
+                    contentResolver,
+                    documentUri,
+                    newName,
+                )
+                if (renamedUri == null) {
+                    results.add(
+                        mapOf<String, Any?>(
+                            "path" to path,
+                            "ok" to false,
+                            "error" to "RENAME_FAILED",
+                            "message" to "the provider refused the rename",
+                        ),
+                    )
+                    continue
+                }
+                results.add(
+                    mapOf<String, Any?>(
+                        "path" to path,
+                        "ok" to true,
+                        "document_id" to DocumentsContract.getDocumentId(renamedUri),
+                    ),
+                )
+            } catch (error: SecurityException) {
+                results.add(
+                    mapOf<String, Any?>(
+                        "path" to path,
+                        "ok" to false,
+                        "error" to "PERMISSION_DENIED",
+                        "message" to (error.message ?: "no write access"),
+                    ),
+                )
+            } catch (error: FileNotFoundException) {
+                results.add(
+                    mapOf<String, Any?>(
+                        "path" to path,
+                        "ok" to false,
+                        "error" to "NOT_FOUND",
+                        "message" to (error.message ?: "the document is gone"),
+                    ),
+                )
+            } catch (error: IllegalArgumentException) {
+                // The provider rejected the new name (invalid characters, name
+                // too long, or a clash it will not resolve).
+                results.add(
+                    mapOf<String, Any?>(
+                        "path" to path,
+                        "ok" to false,
+                        "error" to "INVALID_NAME",
+                        "message" to (error.message ?: "the provider rejected the name"),
+                    ),
+                )
+            } catch (error: Exception) {
+                results.add(
+                    mapOf<String, Any?>(
+                        "path" to path,
+                        "ok" to false,
+                        "error" to "RENAME_FAILED",
+                        "message" to (error.message ?: "rename failed"),
+                    ),
+                )
+            }
+        }
+        return results
     }
 }

@@ -84,6 +84,187 @@ Map<String, Object?> buildSuffixPayload({
   };
 }
 
+/// Build a rename plan for a granted Android tree.
+///
+/// Separate from the Rust planner because a SAF document has no path: the core
+/// probes the filesystem for existence and write permission, and for a
+/// `content://` tree both answers are wrong (nothing exists at that path, and
+/// the app has no POSIX write grant even when the provider will happily rename).
+/// The provider is the only authority, and it is asked when the rename runs, so
+/// this plan reports readiness rather than proving it.
+///
+/// Extracted as a pure function so the rules can be tested without a device.
+RenamePlanModel buildSafRenamePlan({
+  required List<BatchEntry> entries,
+  required Map<String, String> documentIds,
+  required List<String> algorithms,
+  required int length,
+  required bool uppercase,
+  required bool clearSuffix,
+  required bool strict,
+}) {
+  final List<String> effective = algorithms.isEmpty
+      ? const <String>[kDefaultRenameAlgorithm]
+      : algorithms;
+  final Map<String, int> hexLengths = <String, int>{
+    for (final AlgorithmInfo info in kSuffixUsableAlgorithms)
+      info.id: info.hexLength,
+  };
+  // Every proposed name in one pass, so a clash between two planned names is
+  // caught before anything is renamed. Case-insensitive: two documents that
+  // differ only in case collide on most providers.
+  final Map<String, String> proposedByLowerName = <String, String>{};
+  final List<RenamePlanRowModel> rows = <RenamePlanRowModel>[];
+
+  for (final BatchEntry entry in entries) {
+    final String name = entry.path.split('/').last;
+    if (documentIds[entry.path] == null) {
+      // No document id means the listing never saw this file; renaming it is not
+      // possible without one.
+      rows.add(
+        RenamePlanRowModel(
+          path: entry.path,
+          status: RenameRowStatus.unsupported,
+          message: 'the folder listing carried no document id for this file',
+        ),
+      );
+      continue;
+    }
+    if (entry.status != EntryStatus.ok) {
+      rows.add(
+        RenamePlanRowModel(
+          path: entry.path,
+          status: RenameRowStatus.skipped,
+          message: entry.errorKind == null
+              ? null
+              : 'the file was not hashed (${entry.errorKind})',
+        ),
+      );
+      continue;
+    }
+    final List<String> missing = <String>[
+      for (final String algorithm in effective)
+        if (!entry.hashes.containsKey(algorithm)) algorithm,
+    ];
+    if (missing.isNotEmpty) {
+      rows.add(
+        RenamePlanRowModel(
+          path: entry.path,
+          status: RenameRowStatus.missingHash,
+          message: 'no ${missing.join(', ')} digest for this file',
+        ),
+      );
+      continue;
+    }
+    // Same token shape the core writes: `ALGO-HEX`, joined with `+` for a group,
+    // so a file renamed here and a file renamed on desktop are indistinguishable.
+    final List<String> tokens = <String>[];
+    for (final String algorithm in effective) {
+      final String digest = entry.hashes[algorithm] ?? '';
+      final int available = hexLengths[algorithm] ?? digest.length;
+      final int take = length <= 0
+          ? available
+          : (length < available ? length : available);
+      if (take <= 0 || digest.isEmpty) {
+        continue;
+      }
+      final String hex = digest.substring(0, take);
+      final String cased = uppercase ? hex.toUpperCase() : hex.toLowerCase();
+      tokens.add(effective.length > 1 ? '$algorithm-$cased' : cased);
+    }
+    if (tokens.isEmpty) {
+      rows.add(
+        RenamePlanRowModel(
+          path: entry.path,
+          status: RenameRowStatus.missingHash,
+          message: 'no usable digest for this file',
+        ),
+      );
+      continue;
+    }
+    final String stem = clearSuffix
+        ? stripExistingSuffix(name)
+        : stripExtension(name);
+    final String extension = clearSuffix ? '' : extensionOf(name);
+    final String proposed = '$stem[${tokens.join('+')}]$extension';
+    final String lower = proposed.toLowerCase();
+    if (lower.length > 255) {
+      rows.add(
+        RenamePlanRowModel(
+          path: entry.path,
+          status: RenameRowStatus.invalidName,
+          message: 'the new name would be longer than 255 characters',
+        ),
+      );
+      continue;
+    }
+    final String? clash = proposedByLowerName[lower];
+    if (clash != null) {
+      rows.add(
+        RenamePlanRowModel(
+          path: entry.path,
+          status: RenameRowStatus.conflict,
+          targetPath: '-',
+          message: 'another file would be renamed to $proposed',
+        ),
+      );
+      continue;
+    }
+    proposedByLowerName[lower] = entry.path;
+    rows.add(
+      RenamePlanRowModel(
+        path: entry.path,
+        status: RenameRowStatus.ready,
+        targetPath: proposed,
+      ),
+    );
+  }
+
+  return RenamePlanModel(
+    algorithm: effective.first,
+    algorithms: effective,
+    length: length,
+    uppercase: uppercase,
+    rows: rows,
+    clearSuffix: clearSuffix,
+    strict: strict,
+  );
+}
+
+/// Everything before the final extension, or the whole name when there is none.
+String stripExtension(String name) {
+  final int dot = name.lastIndexOf('.');
+  // A leading dot is a hidden file, not an extension.
+  if (dot <= 0) {
+    return name;
+  }
+  return name.substring(0, dot);
+}
+
+/// The final extension including the dot, or an empty string.
+String extensionOf(String name) {
+  final int dot = name.lastIndexOf('.');
+  if (dot <= 0) {
+    return '';
+  }
+  return name.substring(dot);
+}
+
+/// Remove a trailing `[token]` group from a file name.
+String stripExistingSuffix(String name) {
+  final int close = name.lastIndexOf(']');
+  if (close < 0) {
+    return stripExtension(name);
+  }
+  final int open = name.lastIndexOf('[', close);
+  if (open < 0) {
+    return stripExtension(name);
+  }
+  final String head = name.substring(0, open);
+  final String tail = name.substring(close + 1);
+  return head + tail;
+}
+
 class RustBatchHashService implements BatchHashService {
   RustBatchHashService({
     required this.native,
@@ -164,6 +345,13 @@ class RustBatchHashService implements BatchHashService {
   /// platform field, so the mapping lives here, filled at scan time and consumed
   /// by [hashSafEntries].
   final Map<String, String> _safDocumentIds = <String, String>{};
+
+  /// Tree URI of the granted Android folder the current entries came from.
+  ///
+  /// Null for a filesystem scan. It is the switch between the two rename paths:
+  /// a granted tree has no POSIX paths, so the provider must do the renaming and
+  /// the Rust planner must not probe for write permission it can never have.
+  String? _safTreeUri;
   /// Jobs this service started and has not released.
   ///
   /// A single nullable id assumed at most one job at a time, which stopped being
@@ -342,6 +530,10 @@ class RustBatchHashService implements BatchHashService {
     ];
     _explicitPaths = relative;
     _lastRoot = root;
+    // A filesystem selection replaces any granted tree: leaving the old tree URI
+    // behind would send a later rename through the SAF path for entries that
+    // have ordinary paths.
+    _safTreeUri = null;
     _lastScanRecursive = false;
     await _rememberRoot(root);
     final result = <BatchEntry>[];
@@ -385,6 +577,16 @@ class RustBatchHashService implements BatchHashService {
       if (!node.isDirectory && node.documentId.isNotEmpty) {
         _safDocumentIds[node.path] = node.documentId;
       }
+    }
+    // Remember the root even for an empty tree: the rename planner keys on it,
+    // and leaving the previous value behind made a later plan run against a
+    // stale root. An empty folder is a valid answer, not a caller mistake, so it
+    // returns an empty list rather than asking the core to reject the request.
+    _lastRoot = treeUri;
+    _safTreeUri = treeUri;
+    _lastScanRecursive = true;
+    if (payload.isEmpty) {
+      return const <BatchEntry>[];
     }
     final Map<String, Object?> data = native.scanSaf(
       treeUri: treeUri,
@@ -721,6 +923,21 @@ class RustBatchHashService implements BatchHashService {
     final List<String> effective = algorithms.isEmpty
         ? const <String>[kDefaultRenameAlgorithm]
         : algorithms;
+    // A granted tree has no POSIX paths, so the Rust planner cannot plan against
+    // it: its write probe would answer "no permission" for every row, which is
+    // true of the path but not of the provider. The provider is the authority,
+    // and it is asked at execution time, so the plan is built here.
+    if (_safTreeUri != null) {
+      return buildSafRenamePlan(
+        entries: entries,
+        documentIds: _safDocumentIds,
+        algorithms: effective,
+        length: length,
+        uppercase: uppercase,
+        clearSuffix: clearSuffix,
+        strict: strict,
+      );
+    }
     // Planning reads the filesystem to detect conflicts and can take seconds on
     // a large tree, so it runs off the UI isolate like the scan does.
     final data = await _runOffThread(<String, Object?>{
@@ -769,6 +986,13 @@ class RustBatchHashService implements BatchHashService {
     bool? recursive,
     List<String>? restrictPaths,
   }) async {
+    // A granted tree renames through its provider, never through std::fs: the
+    // app holds no POSIX write grant there, so the core would report a
+    // permission failure for every file even though the provider accepts the
+    // rename.
+    if (_safTreeUri != null) {
+      return _executeSafRenames(plan);
+    }
     // The plan is proof enough that a scan happened; without a remembered root
     // the plan rows are forwarded as they are, and the native layer rejects
     // anything that is not a root-relative path.
@@ -816,6 +1040,91 @@ class RustBatchHashService implements BatchHashService {
       failed: (data['rename_failed'] as num?)?.toInt() ?? 0,
       batchId: data['batch_id'] as String?,
     );
+  }
+
+  /// Rename the ready rows through the Storage Access Framework.
+  ///
+  /// No Rust involvement: the provider performs each rename, and the outcome is
+  /// per document. The document-id table is updated with whatever id the provider
+  /// returns, because a provider may mint a new one and the old id would then
+  /// address nothing.
+  Future<RenameExecuteResult> _executeSafRenames(RenamePlanModel plan) async {
+    final String treeUri = _safTreeUri!;
+    final List<RenamePlanRowModel> ready = <RenamePlanRowModel>[
+      for (final RenamePlanRowModel row in plan.rows)
+        if (row.status == RenameRowStatus.ready) row,
+    ];
+    if (ready.isEmpty) {
+      throw StateError(
+        'executeRenames requires at least one ready plan row: an unrestricted '
+        'run would rename files the preview never showed',
+      );
+    }
+    final List<SafRenameRequest> requests = <SafRenameRequest>[];
+    for (final RenamePlanRowModel row in ready) {
+      final String? documentId = _safDocumentIds[row.path];
+      final String? target = row.targetPath;
+      if (documentId == null || target == null) {
+        continue;
+      }
+      requests.add(
+        SafRenameRequest(
+          path: row.path,
+          documentId: documentId,
+          newName: target,
+        ),
+      );
+    }
+    if (requests.isEmpty) {
+      throw StateError('no ready row carried a document id');
+    }
+    final List<SafRenameResult> results = await SafBridge.renameDocuments(
+      treeUri: treeUri,
+      documents: requests,
+    );
+    final Map<String, String> targetByPath = <String, String>{
+      for (final SafRenameRequest request in requests)
+        request.path: request.newName,
+    };
+    int applied = 0;
+    int failed = 0;
+    for (final SafRenameResult result in results) {
+      if (result.ok) {
+        applied += 1;
+        // The path changes with the name, so the id table is re-keyed rather than
+        // left pointing at the old path. The provider returns the new id but not
+        // the new name, and the requested name is known here.
+        final String oldId = _safDocumentIds.remove(result.path) ?? '';
+        final String newId = result.documentId.isEmpty ? oldId : result.documentId;
+        final String? newName = targetByPath[result.path];
+        final String newPath = newName == null
+            ? result.path
+            : _replaceLastSegment(result.path, newName);
+        if (newId.isNotEmpty) {
+          _safDocumentIds[newPath] = newId;
+        }
+      } else {
+        failed += 1;
+      }
+    }
+    return RenameExecuteResult(
+      applied: applied,
+      skipped: plan.rows.length - ready.length,
+      failed: failed,
+      // No log database on this path: the rename happened inside the provider,
+      // and undo would need the previous display name, which this call does not
+      // receive back. Reported as absent rather than faked.
+      batchId: null,
+    );
+  }
+
+  /// Swap the last segment of [path] for [newName].
+  String _replaceLastSegment(String path, String newName) {
+    final int slash = path.lastIndexOf('/');
+    if (slash < 0) {
+      return newName;
+    }
+    return '${path.substring(0, slash + 1)}$newName';
   }
 
   /// Copy the rename log into [directory] after a batch.

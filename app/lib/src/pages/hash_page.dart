@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io' show Platform;
 
 import 'package:flutter/material.dart';
@@ -573,6 +574,14 @@ class _HashPageState extends State<HashPage> {
 
   /// Choose a destination and write one format, reporting either outcome.
   Future<void> _runExport(ReportFormat format, ReportModel report) async {
+    // Android cannot write into a folder picked from shared storage: the app
+    // holds no write grant there, so the same export that works on desktop fails
+    // with errno 1. Render in memory and hand the bytes to the system document
+    // provider instead, which is what the report page already does.
+    if (Platform.isAndroid) {
+      await _runAndroidExport(format, report);
+      return;
+    }
     final String? directory = await _chooseExportDirectory();
     if (directory == null) {
       if (!mounted) return;
@@ -625,6 +634,57 @@ class _HashPageState extends State<HashPage> {
     }
   }
 
+  /// Render one format and hand it to the Android document provider.
+  ///
+  /// No directory is chosen first: the provider asks for the destination itself,
+  /// and a path chosen from shared storage is not writable by this app.
+  Future<void> _runAndroidExport(
+    ReportFormat format,
+    ReportModel report,
+  ) async {
+    try {
+      final String locale = Localizations.localeOf(context).languageCode;
+      final String text = await widget.state.service.renderReport(
+        report: report,
+        format: format,
+        locale: locale,
+      );
+      final String? saved = await PlatformPickers.saveBytes(
+        suggestedName: 'batchhash-report.${format.fileExtension}',
+        bytes: utf8.encode(text),
+      );
+      if (!mounted) {
+        return;
+      }
+      if (saved == null) {
+        // The user backed out of the provider sheet. Saying nothing is right:
+        // they know they cancelled.
+        return;
+      }
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            context.strings(
+              'hash.exported',
+              args: <String, String>{'path': saved},
+            ),
+          ),
+        ),
+      );
+      widget.state.reportFocus.value = widget.state.reportFocus.value + 1;
+    } catch (error) {
+      if (!mounted) {
+        return;
+      }
+      setState(() {
+        _error = context.strings(
+          'hash.exportFailed',
+          args: <String, String>{'error': '$error'},
+        );
+      });
+    }
+  }
+
   /// Hash entries that live in a granted Android tree.
   ///
   /// Descriptors are opened and released in bounded groups, and the whole run
@@ -665,6 +725,19 @@ class _HashPageState extends State<HashPage> {
       app.entries.value = hashed;
       app.progress.value = progress;
       app.elapsed.value = _elapsed;
+      // The report has to be published here too. Only the path-based
+      // `_finishHashing` did, so on Android every export format silently did
+      // nothing: `_exportQuick` reads `state.report.value`, found null, and
+      // returned before showing anything. The report page and the compare page
+      // were empty for the same reason.
+      app.report.value = ReportModel(
+        // The tree URI is the only stable label a granted tree has, and it is
+        // what the scan reported as its root.
+        root: source.treeUri,
+        generatedAt: DateTime.now(),
+        algorithms: algorithms,
+        entries: hashed,
+      );
     } catch (error) {
       if (!mounted) {
         return;

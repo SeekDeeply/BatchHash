@@ -84,7 +84,10 @@ class _ReportPageState extends State<ReportPage> {
     // into the app support directory was the complaint: the file lands in a
     // path nobody can find, so the export looks like it did nothing.
     String directory = widget.state.exportDirectory.value.trim();
-    if (directory.isEmpty) {
+    // Android never uses a chosen directory: the export goes through the system
+    // document provider, which asks for the destination itself. Forcing the
+    // picker first made the user choose a folder that was then discarded.
+    if (directory.isEmpty && !Platform.isAndroid) {
       await _chooseDirectory();
       if (!mounted) {
         return;

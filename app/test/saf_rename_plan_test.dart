@@ -80,9 +80,29 @@ void main() {
     expect(plan.rows.single.status, RenameRowStatus.missingHash);
   });
 
-  test('two entries planning the same name conflict', () {
-    // Same stem and same digest: without the check both rows would be ready and
-    // the second rename would fail on the device after the first succeeded.
+  test('same directory, same name is a conflict', () {
+    // Same stem, same digest, same directory: without the check both rows would
+    // be ready and the second rename would fail on the device after the first
+    // had already succeeded.
+    final RenamePlanModel plan = buildSafRenamePlan(
+      entries: <BatchEntry>[
+        entry('same.txt', hashes: <String, String>{'blake3': 'ABCDEF'}),
+        entry('same.txt', hashes: <String, String>{'blake3': 'ABCDEF'}),
+      ],
+      documentIds: <String, String>{
+        'same.txt': 'doc-5a',
+      },
+      algorithms: <String>['blake3'],
+      length: 6,
+      uppercase: true,
+      clearSuffix: false,
+      strict: true,
+    );
+    expect(plan.rows.first.status, RenameRowStatus.ready);
+    expect(plan.rows.last.status, RenameRowStatus.conflict);
+  });
+
+  test('the same name in different directories does not conflict', () {
     final RenamePlanModel plan = buildSafRenamePlan(
       entries: <BatchEntry>[
         entry('dir1/same.txt', hashes: <String, String>{'blake3': 'ABCDEF'}),
@@ -98,8 +118,14 @@ void main() {
       clearSuffix: false,
       strict: true,
     );
-    // Different directories, so the names differ by parent and both are ready.
-    expect(plan.rows.every((RenamePlanRowModel row) => row.status == RenameRowStatus.ready), isTrue);
+    // Different parents, so both are fine. Treating them as a conflict blocked a
+    // rename the provider accepts.
+    expect(
+      plan.rows.every(
+        (RenamePlanRowModel row) => row.status == RenameRowStatus.ready,
+      ),
+      isTrue,
+    );
   });
 
   test('a failed entry is skipped rather than renamed', () {
@@ -129,6 +155,8 @@ void main() {
       clearSuffix: true,
       strict: true,
     );
-    expect(plan.rows.single.targetPath, 'f[ABCDEF]');
+    // The extension survives: clearing the old group must not turn `f.txt` into
+    // a file with no type.
+    expect(plan.rows.single.targetPath, 'f[ABCDEF].txt');
   });
 }

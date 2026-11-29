@@ -182,12 +182,20 @@ RenamePlanModel buildSafRenamePlan({
       );
       continue;
     }
+    // `clearSuffix` removes a trailing group from the stem only: the extension
+    // still belongs in the new name, otherwise `f[old].txt` would become
+    // `f[ABCDEF]` and lose its type.
     final String stem = clearSuffix
-        ? stripExistingSuffix(name)
+        ? stripExtension(stripExistingSuffix(name))
         : stripExtension(name);
-    final String extension = clearSuffix ? '' : extensionOf(name);
+    final String extension = extensionOf(name);
     final String proposed = '$stem[${tokens.join('+')}]$extension';
-    final String lower = proposed.toLowerCase();
+    final int lastSlash = entry.path.lastIndexOf('/');
+    final String parent = lastSlash < 0 ? '' : entry.path.substring(0, lastSlash + 1);
+    // Keyed by directory as well as name: two files called `same.txt` in
+    // different folders do not collide, and treating them as a conflict would
+    // block a rename that the provider accepts.
+    final String lower = '$parent$proposed'.toLowerCase();
     if (lower.length > 255) {
       rows.add(
         RenamePlanRowModel(

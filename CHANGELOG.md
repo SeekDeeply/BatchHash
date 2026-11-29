@@ -2,6 +2,54 @@
 
 所有重要变更记录在此文件。格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)。
 
+## [1.29.0] - 2026-11-29
+
+Android SAF 写名打通，并修复真机验收发现的三处缺陷。
+
+### 新增
+
+- **Android SAF 重命名**：此前只实现了「扫描 + 哈希」，写名完全没有落地——共享存储
+  文件没有本应用可用的 POSIX 路径，`std::fs::rename` 够不到它。现在：
+  - 目录选择 Intent 增加 `FLAG_GRANT_WRITE_URI_PERMISSION`；此前只申请只读，因此即便
+    后续实现了重命名也会因无写授权失败。
+  - `MainActivity.kt` 新增 `renameDocuments`，逐项调用
+    `DocumentsContract.renameDocument`，并在 `ioExecutor` 上执行。每项独立报告结果：
+    provider 可能拒绝其中一个（只读挂载、名称冲突）而其余成功。
+  - 返回值包含重命名后的新 `document_id`：部分 provider 会重新分配 id，沿用旧 id 将
+    无法再定位该文件。
+  - Dart 侧新增 `SafBridge.renameDocuments` 与 `SafRenameRequest` / `SafRenameResult`。
+
+- **SAF 规划在 Dart 侧完成**：内核的写权限探测对 `content://` 树必然返回「无权限」——
+  路径不存在、应用也没有 POSIX 写授权，但 provider 实际可以重命名。因此在 SAF 模式下
+  由 `buildSafRenamePlan` 规划（保留校验：缺少 document id、未哈希、缺少摘要、名称超长、
+  同目录同名冲突），执行时才向 provider 求证。
+
+### 修复
+
+- **Android 哈希页点导出毫无反应**：`_startSafHashing` 只更新了 entries/progress/elapsed，
+  从未写入 `app.report.value`，而 `_exportQuick` 读到 `report == null` 就静默返回。报告页与
+  比对页同样为空。现在与 `_finishHashing` 一致地发布报告。
+- **Android 快速导出走桌面路径**：即便报告存在，原逻辑也会先让用户选一个目录，再因
+  Scoped Storage 无法写入而报 errno 1。现在 Android 分支直接 `renderReport` +
+  `PlatformPickers.saveBytes`，交给系统「另存为」文档提供器。
+- **报告页在 Android 上被迫多选一次目录**：`if (directory.isEmpty) await _chooseDirectory()`
+  在 Android 上同样执行，选完的目录随后被丢弃。现在仅非 Android 才要求先选目录。
+- **`scanSafTree` 未记录 root，空目录直接报错**：`_lastRoot` 不更新会让后续规划针对过期
+  根目录；空文件夹是合法结果而非调用方错误，现在更新 root 并返回空列表。
+  同时新增 `_safTreeUri` 记录当前授权树，文件系统扫描时清空，避免两条重命名路径串线。
+- **窄屏写名页「演练预览」被挤成竖排**：标题、计数与红色无权限提示原本硬塞在同一个 `Row`，
+  窄屏上标题被压成单字换行并与提示文字重叠。现在标题与计数一行，无权限提示独占一行
+  （带图标、`Expanded` 换行）。
+
+### 测试
+
+- 新增 `saf_rename_plan_test.dart` 8 条：单算法 token、多算法组合组、缺 document id、
+  缺摘要、同目录同名冲突、不同目录同名不冲突、失败条目跳过、`clearSuffix` 保留扩展名。
+
+### 升级提示
+
+- 此前授权过的文件夹只申请了只读权限。升级后需要**重新选择一次文件夹**以触发读写授权
+  弹窗；新选择的文件夹会直接带上写权限。
 ## [1.28.2] - 2026-11-28
 
 Windows 文件选择框非模态（可拖动、可压后、事件积压）。

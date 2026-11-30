@@ -24,6 +24,7 @@ class AppSettings {
     this.renameStrict,
     this.exportSql,
     this.renameUppercase,
+    this.renameIncludeAlgorithmName,
   });
 
   /// UI language code, `zh` or `en`; null means never chosen.

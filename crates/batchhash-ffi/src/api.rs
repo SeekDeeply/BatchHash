@@ -2321,8 +2321,9 @@ pub fn record_platform_batch_request(
             &rename.new_path,
         )
         .map_err(|error| ApiError::new("log", error.to_string()))?;
-        let algorithm = AlgorithmId::from_stable_id(&rename.algorithm)
-            .ok_or_else(|| ApiError::invalid(format!("unknown algorithm '{}'", rename.algorithm)))?;
+        let algorithm = AlgorithmId::from_stable_id(&rename.algorithm).ok_or_else(|| {
+            ApiError::invalid(format!("unknown algorithm '{}'", rename.algorithm))
+        })?;
         let operation_id = store
             .insert_operation(&RenameOperation {
                 id: 0,

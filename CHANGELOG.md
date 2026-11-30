@@ -2,6 +2,38 @@
 
 所有重要变更记录在此文件。格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)。
 
+## [1.30.1] - 2026-11-30
+
+v1.30.0 真机实测暴露的两个 Bug 与一处布局。
+
+### 修复
+
+- **SAF 批次无法撤销**：`_undoSafBatch` 读错了归档嵌套一层。`exportRenameLog` 返回的是
+  `batches: [{batch: {root, root_kind}, operations: [...]}]`，代码却从 `batches.first`
+  顶层取 `root` 与 `root_kind`、从 `archive` 顶层取 `operations`，三者全为 null。于是
+  `rootKind != 'saf'` 成立、函数返回 null，撤销退回内核，内核在 `content://` 路径上
+  报无权限——用户看到的就是「无法撤销」。
+- **撤销时原名截取用错下标**：`originalName` 原本用 `newPath.lastIndexOf('/')` 的下标去切
+  `originalPath`。两个文件名长度不同，下标不可互换；子目录层级不同时会切出错误的名字。
+  改用 `originalPath` 自己的下标。
+- **已撤销的操作会被再次撤销**：跳过 `state == 'undone'` 的记录，避免对已无后缀的文件
+  再做一次改名。
+- **清空或改选文件后 `scanSource` 残留**：`_clear()` 与 `_scanFiles` 都没有把
+  `app.scanSource` 置空。先选过 SAF 文件夹、再清空或改选普通文件后，点「开始计算」仍被
+  路由进 SAF 通道去查 `_safDocumentIds`，普通文件没有 document id，于是全部失败。
+
+### 界面
+
+- **「标注算法名称」开关被挤到页底**：原本排在所有开关之后，较矮的横屏或平板窗口下只
+  露出半个滑块。上移到「后缀长度」滑块下方，无需滚动即可看到。
+
+### 测试
+
+- `saf_undo_archive_test.dart`：按 `export_archive` 的**真实嵌套结构**断言
+  `batches[0].batch.root_kind` 与 `batches[0].operations`，并显式断言扁平读取返回 null
+  ——正是原 bug 的形态。同时覆盖原名截取与 `undone` 跳过。
+- `hash_scan_source_reset_test.dart`：验证清空后 `scanSource` 为 null，且
+  `SafScanSource` 与 `PathScanSource` 不可互换。
 ## [1.30.0] - 2026-11-30
 
 Android SAF 重命名接入历史记录与撤销；单算法可选标注算法名。

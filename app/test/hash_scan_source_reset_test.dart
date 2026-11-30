@@ -51,6 +51,6 @@ void main() {
     );
     const ScanSource path = PathScanSource('/tmp/movies');
     expect(saf, isA<SafScanSource>());
-    expect(path, isA<SafScanSource>(), isFalse);
+    expect(path, isNot(isA<SafScanSource>()));
   });
 }

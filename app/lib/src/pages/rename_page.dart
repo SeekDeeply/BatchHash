@@ -479,6 +479,36 @@ class _RenamePageState extends State<RenamePage> {
                       ),
                     ],
                   ),
+                  SwitchListTile(
+                    key: const ValueKey<String>('rename-include-algorithm-switch'),
+                    contentPadding: EdgeInsets.zero,
+                    title: Text(
+                      context.strings('rename.includeAlgorithmName'),
+                    ),
+                    subtitle: Text(
+                      context.strings('rename.includeAlgorithmNameHint'),
+                    ),
+                    // A group of tokens cannot be parsed back without the names,
+                    // so with more than one algorithm the switch is on and cannot
+                    // be turned off: offering a choice that the writer ignores is
+                    // worse than showing it locked.
+                    value:
+                        _effectiveAlgorithms(entries).length > 1 ||
+                        _config.includeAlgorithmName,
+                    onChanged: _effectiveAlgorithms(entries).length > 1
+                        ? null
+                        : (bool value) {
+                            setState(() {
+                              _updateConfig(
+                                _config.copyWith(
+                                  includeAlgorithmName: value,
+                                ),
+                              );
+                              _plan = null;
+                            });
+                          },
+                  ),
+
                   // Extra algorithms: the primary one is the dropdown above, and
                   // any ticked here is appended to the same bracket group. Restricted
                   // to suffix-usable algorithms because writing an algorithm whose
@@ -589,35 +619,6 @@ class _RenamePageState extends State<RenamePage> {
                         _plan = null;
                       });
                     },
-                  ),
-                  SwitchListTile(
-                    key: const ValueKey<String>('rename-include-algorithm-switch'),
-                    contentPadding: EdgeInsets.zero,
-                    title: Text(
-                      context.strings('rename.includeAlgorithmName'),
-                    ),
-                    subtitle: Text(
-                      context.strings('rename.includeAlgorithmNameHint'),
-                    ),
-                    // A group of tokens cannot be parsed back without the names,
-                    // so with more than one algorithm the switch is on and cannot
-                    // be turned off: offering a choice that the writer ignores is
-                    // worse than showing it locked.
-                    value:
-                        _effectiveAlgorithms(entries).length > 1 ||
-                        _config.includeAlgorithmName,
-                    onChanged: _effectiveAlgorithms(entries).length > 1
-                        ? null
-                        : (bool value) {
-                            setState(() {
-                              _updateConfig(
-                                _config.copyWith(
-                                  includeAlgorithmName: value,
-                                ),
-                              );
-                              _plan = null;
-                            });
-                          },
                   ),
                   Text(
                     context.strings(

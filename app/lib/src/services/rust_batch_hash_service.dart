@@ -1725,7 +1725,16 @@ class RustBatchHashService implements BatchHashService {
     if (batches.isEmpty) {
       return null;
     }
-    final Map<Object?, Object?> batch = batches.first as Map<Object?, Object?>;
+    // `batches` holds ArchivedBatch values, each `{batch: {...}, operations:
+    // [...]}`. Reading `root` from the outer object yielded null, so this
+    // function always decided the batch was not a SAF one and fell through to
+    // the core, which then failed on the content:// path. The nesting is the
+    // archive format, not an implementation detail.
+    final Map<Object?, Object?> archivedBatch =
+        batches.first as Map<Object?, Object?>;
+    final Map<Object?, Object?> batch =
+        (archivedBatch['batch'] as Map<Object?, Object?>?) ??
+        const <Object?, Object?>{};
     final String root = '${batch['root'] ?? ''}';
     final String rootKind = '${batch['root_kind'] ?? ''}';
     // Only a SAF batch takes this path. A filesystem batch is left to the core,
@@ -1734,7 +1743,7 @@ class RustBatchHashService implements BatchHashService {
       return null;
     }
     final List<Object?> operations =
-        (archive['operations'] as List<Object?>?) ?? const <Object?>[];
+        (archivedBatch['operations'] as List<Object?>?) ?? const <Object?>[];
     if (operations.isEmpty) {
       return false;
     }
@@ -1752,6 +1761,12 @@ class RustBatchHashService implements BatchHashService {
       if (item is! Map<Object?, Object?>) {
         continue;
       }
+      // Already reversed in an earlier undo. Renaming it back again would
+      // rename a file that no longer carries the suffix.
+      final String state = '${item['state'] ?? ''}';
+      if (state == 'undone') {
+        continue;
+      }
       final String newPath = '${item['new_path'] ?? ''}';
       final String originalPath = '${item['original_path'] ?? ''}';
       if (newPath.isEmpty || originalPath.isEmpty) {
@@ -1761,7 +1776,9 @@ class RustBatchHashService implements BatchHashService {
       if (documentId == null) {
         continue;
       }
-      final int slash = newPath.lastIndexOf('/');
+      // The slash is searched in `originalPath`, not `newPath`: the two names
+      // differ in length, so an index from one truncates the other.
+      final int slash = originalPath.lastIndexOf('/');
       final String originalName = slash < 0
           ? originalPath
           : originalPath.substring(slash + 1);

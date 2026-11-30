@@ -295,6 +295,10 @@ class _HashPageState extends State<HashPage> {
       });
       final BatchHashAppState app = widget.state;
       app.entries.value = scanned;
+      // An explicit file selection replaces whatever the previous scan was: a
+      // leftover SAF source sent the next run down the descriptor path, where
+      // these paths have no document id and every entry fails.
+      app.scanSource.value = null;
       app.report.value = null;
       app.progress.value = null;
       app.elapsed.value = null;
@@ -454,6 +458,10 @@ class _HashPageState extends State<HashPage> {
     app.cancelled.value = false;
     app.scanRoot.value = '';
     app.pickedFiles.value = const <String>[];
+    // The source decides which hashing path runs. Leaving a granted tree here
+    // meant the next run, after the user picked ordinary files, was routed into
+    // the SAF path and failed every entry: those files have no document id.
+    app.scanSource.value = null;
   }
 
   /// Display name for an algorithm id, falling back to the bare id.

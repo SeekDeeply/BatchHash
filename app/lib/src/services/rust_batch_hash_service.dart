@@ -71,6 +71,7 @@ Map<String, Object?> buildSuffixPayload({
   required List<String> algorithms,
   required int length,
   required bool uppercase,
+  bool includeAlgorithmName = false,
 }) {
   return <String, Object?>{
     // Legacy fallback, kept because an older native library still reads it.
@@ -79,8 +80,9 @@ Map<String, Object?> buildSuffixPayload({
     'algorithms': algorithms,
     'length': length,
     'case': uppercase ? 'upper' : 'lower',
-    // Required for a combined group: bare hex tokens cannot be parsed back.
-    'prefix': algorithms.length > 1,
+    // A combined group must be self-describing, so the prefix is forced there.
+    // With one algorithm it is the caller's choice.
+    'prefix': algorithms.length > 1 || includeAlgorithmName,
   };
 }
 
@@ -102,6 +104,7 @@ RenamePlanModel buildSafRenamePlan({
   required bool uppercase,
   required bool clearSuffix,
   required bool strict,
+  bool includeAlgorithmName = false,
 }) {
   final List<String> effective = algorithms.isEmpty
       ? const <String>[kDefaultRenameAlgorithm]
@@ -170,7 +173,11 @@ RenamePlanModel buildSafRenamePlan({
       }
       final String hex = digest.substring(0, take);
       final String cased = uppercase ? hex.toUpperCase() : hex.toLowerCase();
-      tokens.add(effective.length > 1 ? '$algorithm-$cased' : cased);
+      tokens.add(
+        effective.length > 1 || includeAlgorithmName
+            ? '$algorithm-$cased'
+            : cased,
+      );
     }
     if (tokens.isEmpty) {
       rows.add(
@@ -927,6 +934,7 @@ class RustBatchHashService implements BatchHashService {
     bool uppercase = true,
     bool strict = true,
     bool clearSuffix = false,
+    bool includeAlgorithmName = false,
   }) async {
     final List<String> effective = algorithms.isEmpty
         ? const <String>[kDefaultRenameAlgorithm]
@@ -944,6 +952,7 @@ class RustBatchHashService implements BatchHashService {
         uppercase: uppercase,
         clearSuffix: clearSuffix,
         strict: strict,
+        includeAlgorithmName: includeAlgorithmName,
       );
     }
     // Planning reads the filesystem to detect conflicts and can take seconds on
@@ -959,7 +968,7 @@ class RustBatchHashService implements BatchHashService {
       // forces the prefix for multi-algorithm output for that reason, and this
       // flag is what lets it; without it a two-algorithm plan silently wrote a
       // single unlabelled token.
-      'prefix': effective.length > 1,
+      'prefix': effective.length > 1 || includeAlgorithmName,
       'strict': strict,
       'clear_suffix': clearSuffix,
     }, 'bh_plan_renames');
@@ -985,6 +994,7 @@ class RustBatchHashService implements BatchHashService {
       rows: rows,
       clearSuffix: clearSuffix,
       strict: strict,
+      includeAlgorithmName: includeAlgorithmName,
     );
   }
 
@@ -1029,6 +1039,7 @@ class RustBatchHashService implements BatchHashService {
         algorithms: effective,
         length: plan.length,
         uppercase: plan.uppercase,
+        includeAlgorithmName: plan.includeAlgorithmName,
       ),
       applyRenames: true,
       logDb: logDb,
@@ -1094,8 +1105,12 @@ class RustBatchHashService implements BatchHashService {
       for (final SafRenameRequest request in requests)
         request.path: request.newName,
     };
+    final Map<String, RenamePlanRowModel> rowByPath = <String, RenamePlanRowModel>{
+      for (final RenamePlanRowModel row in ready) row.path: row,
+    };
     int applied = 0;
     int failed = 0;
+    final List<Map<String, Object?>> recorded = <Map<String, Object?>>[];
     for (final SafRenameResult result in results) {
       if (result.ok) {
         applied += 1;
@@ -1111,19 +1126,99 @@ class RustBatchHashService implements BatchHashService {
         if (newId.isNotEmpty) {
           _safDocumentIds[newPath] = newId;
         }
+        // The log needs the digest and the token, not just the new name: undo
+        // verifies nothing, but export and the history row show what was written.
+        final RenamePlanRowModel? row = rowByPath[result.path];
+        if (row != null && newName != null) {
+          final String token = _suffixTokenFor(plan, row.path);
+          recorded.add(<String, Object?>{
+            'original_path': result.path,
+            'new_path': newPath,
+            'algorithm': plan.effectiveAlgorithms.first,
+            'full_hash': '',
+            'suffix': token,
+          });
+        }
       } else {
         failed += 1;
       }
     }
+    final String? batchId = await _recordSafBatch(plan, treeUri, recorded);
     return RenameExecuteResult(
       applied: applied,
       skipped: plan.rows.length - ready.length,
       failed: failed,
-      // No log database on this path: the rename happened inside the provider,
-      // and undo would need the previous display name, which this call does not
-      // receive back. Reported as absent rather than faked.
-      batchId: null,
+      batchId: batchId,
     );
+  }
+
+  /// The suffix token written for [path], taken from the planned target name.
+  String _suffixTokenFor(RenamePlanModel plan, String path) {
+    for (final RenamePlanRowModel row in plan.rows) {
+      if (row.path != path) {
+        continue;
+      }
+      final String? target = row.targetPath;
+      if (target == null) {
+        return '';
+      }
+      final int open = target.lastIndexOf('[');
+      final int close = target.lastIndexOf(']');
+      if (open < 0 || close <= open) {
+        return '';
+      }
+      return target.substring(open + 1, close);
+    }
+    return '';
+  }
+
+  /// Write the applied SAF renames into the rename log.
+  ///
+  /// The log lives in the app support directory rather than beside the tree: a
+  /// `content://` root has no directory to put a database in. Returns the batch
+  /// id, or null when the log could not be written — the renames still happened,
+  /// so a failure here must not be reported as a failed rename.
+  Future<String?> _recordSafBatch(
+    RenamePlanModel plan,
+    String treeUri,
+    List<Map<String, Object?>> renames,
+  ) async {
+    if (renames.isEmpty) {
+      return null;
+    }
+    try {
+      final String db = await _safLogDb();
+      final Map<String, Object?> data = native.recordPlatformBatch(
+        db: db,
+        root: treeUri,
+        renames: renames,
+        algorithms: plan.effectiveAlgorithms,
+        suffixLength: plan.length,
+        uppercase: plan.uppercase,
+      );
+      final String? batchId = data['batch_id'] as String?;
+      if (batchId != null && batchId.isNotEmpty) {
+        _batchLogPaths[batchId] = db;
+        _logDbPath = db;
+        await _rememberRoot(treeUri, logDb: db);
+      }
+      return batchId;
+    } catch (_) {
+      // History is a convenience; losing it must not turn a successful rename
+      // into an error the user reads as "nothing happened".
+      return null;
+    }
+  }
+
+  /// Path of the SAF rename log, creating its directory if needed.
+  Future<String> _safLogDb() async {
+    final Directory base = await (_supportDirectory?.call() ??
+        getApplicationSupportDirectory());
+    final Directory dir = Directory('${base.path}/saf');
+    if (!dir.existsSync()) {
+      await dir.create(recursive: true);
+    }
+    return '${dir.path}/saf-rename.db';
   }
 
   /// Swap the last segment of [path] for [newName].
@@ -1575,6 +1670,17 @@ class RustBatchHashService implements BatchHashService {
     if (db == null) {
       return false;
     }
+    // A batch recorded from a granted tree must be undone through the provider:
+    // the core would try `std::fs::rename` on a content:// path and report a
+    // permission failure for every row.
+    final bool? safUndone = await _undoSafBatch(db, batchId);
+    if (safUndone != null) {
+      if (safUndone) {
+        _lastReportJson = null;
+        _lastReportModel = null;
+      }
+      return safUndone;
+    }
     final data = native.undo(db: db, batchId: batchId, apply: true);
     final undone = (data['undone'] as num?)?.toInt() ?? 0;
     if (undone > 0) {
@@ -1583,6 +1689,109 @@ class RustBatchHashService implements BatchHashService {
       // the entry list it described are both stale now.
       _lastReportJson = null;
       _lastReportModel = null;
+    }
+    return undone > 0;
+  }
+
+  /// Undo a batch that was recorded from a granted tree.
+  ///
+  /// Returns null when the batch is not a SAF batch, so the caller falls through
+  /// to the core path. Returns true when at least one file was renamed back.
+  ///
+  /// The current document id is looked up from the listing when this session does
+  /// not already hold it: the id can change across app restarts, and the log only
+  /// stores names.
+  Future<bool?> _undoSafBatch(String db, String batchId) async {
+    final Map<String, Object?> export = native.exportRenameLog(
+      db: db,
+      batchId: batchId,
+    );
+    final String json = export['json'] as String? ?? '';
+    if (json.isEmpty) {
+      return null;
+    }
+    final Map<String, Object?> archive;
+    try {
+      final Object? decoded = jsonDecode(json);
+      if (decoded is! Map<String, Object?>) {
+        return null;
+      }
+      archive = decoded;
+    } catch (_) {
+      return null;
+    }
+    final List<Object?> batches =
+        (archive['batches'] as List<Object?>?) ?? const <Object?>[];
+    if (batches.isEmpty) {
+      return null;
+    }
+    final Map<Object?, Object?> batch = batches.first as Map<Object?, Object?>;
+    final String root = '${batch['root'] ?? ''}';
+    final String rootKind = '${batch['root_kind'] ?? ''}';
+    // Only a SAF batch takes this path. A filesystem batch is left to the core,
+    // which does it better (it can verify and report per-row).
+    if (rootKind != 'saf' || !root.startsWith('content://')) {
+      return null;
+    }
+    final List<Object?> operations =
+        (archive['operations'] as List<Object?>?) ?? const <Object?>[];
+    if (operations.isEmpty) {
+      return false;
+    }
+    // Ids for the files as they are now: the log stores names, and the current
+    // document id may differ from the one used when the rename ran.
+    final List<SafNode> nodes = await SafBridge.listTree(treeUri: root);
+    final Map<String, String> idByPath = <String, String>{
+      for (final SafNode node in nodes)
+        if (!node.isDirectory && node.documentId.isNotEmpty)
+          node.path: node.documentId,
+    };
+    final List<SafRenameRequest> requests = <SafRenameRequest>[];
+    final List<String> reversedPaths = <String>[];
+    for (final Object? item in operations) {
+      if (item is! Map<Object?, Object?>) {
+        continue;
+      }
+      final String newPath = '${item['new_path'] ?? ''}';
+      final String originalPath = '${item['original_path'] ?? ''}';
+      if (newPath.isEmpty || originalPath.isEmpty) {
+        continue;
+      }
+      final String? documentId = idByPath[newPath];
+      if (documentId == null) {
+        continue;
+      }
+      final int slash = newPath.lastIndexOf('/');
+      final String originalName = slash < 0
+          ? originalPath
+          : originalPath.substring(slash + 1);
+      requests.add(
+        SafRenameRequest(
+          path: newPath,
+          documentId: documentId,
+          newName: originalName,
+        ),
+      );
+      reversedPaths.add(newPath);
+    }
+    if (requests.isEmpty) {
+      return false;
+    }
+    final List<SafRenameResult> results = await SafBridge.renameDocuments(
+      treeUri: root,
+      documents: requests,
+    );
+    int undone = 0;
+    for (final SafRenameResult result in results) {
+      if (result.ok) {
+        undone += 1;
+        _safDocumentIds.remove(result.path);
+      }
+    }
+    // Marked in the log only when everything went back: a partial undo left the
+    // files in a mixed state, and marking it undone would hide that.
+    if (undone == requests.length) {
+      native.markBatchUndone(db: db, batchId: batchId);
     }
     return undone > 0;
   }

@@ -997,6 +997,7 @@ class RenamePlanModel {
     required this.rows,
     this.algorithms = const <String>[],
     this.clearSuffix = false,
+    this.includeAlgorithmName = false,
     this.strict = false,
   });
 
@@ -1023,6 +1024,12 @@ class RenamePlanModel {
 
   /// Whether the plan verified each file against its digest before renaming.
   final bool strict;
+
+  /// Whether a single-algorithm suffix names its algorithm.
+  ///
+  /// Carried on the plan for the same reason as [clearSuffix]: the run that
+  /// applies it must write the names the preview showed.
+  final bool includeAlgorithmName;
 
   int get readyCount => rows
       .where((RenamePlanRowModel row) => row.status == RenameRowStatus.ready)
@@ -1226,6 +1233,7 @@ class RenameConfig {
     this.length = kDefaultRenameLength,
     this.uppercase = true,
     this.strict = true,
+    this.includeAlgorithmName = false,
   });
 
   /// Algorithms written into the filename, in the order they appear.
@@ -1241,17 +1249,28 @@ class RenameConfig {
   /// refused instead of renamed.
   final bool strict;
 
+  /// Whether a single-algorithm suffix still names its algorithm.
+  ///
+  /// A group of several tokens always carries the names, because bare hex cannot
+  /// be parsed back. With one algorithm the name is optional: `[ABCDEF]` is
+  /// shorter, `[blake3-ABCDEF]` is self-describing. Defaults to false so an
+  /// existing configuration keeps producing the same names it did before.
+  final bool includeAlgorithmName;
+
   RenameConfig copyWith({
     List<String>? algorithms,
     int? length,
     bool? uppercase,
     bool? strict,
+    bool? includeAlgorithmName,
   }) {
     return RenameConfig(
       algorithms: algorithms ?? this.algorithms,
       length: length ?? this.length,
       uppercase: uppercase ?? this.uppercase,
       strict: strict ?? this.strict,
+      includeAlgorithmName:
+          includeAlgorithmName ?? this.includeAlgorithmName,
     );
   }
 }

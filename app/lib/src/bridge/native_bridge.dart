@@ -301,6 +301,44 @@ class BatchHashNative {
     });
   }
 
+  /// Record renames a platform backend performed.
+  ///
+  /// The Android Storage Access Framework renames through the document provider,
+  /// so the core never sees those renames and cannot log them itself. This writes
+  /// the rows the caller reports, with the same schema as a core-driven batch, so
+  /// history, export and undo treat them alike.
+  Map<String, Object?> recordPlatformBatch({
+    required String db,
+    required String root,
+    required List<Map<String, Object?>> renames,
+    required List<String> algorithms,
+    required int suffixLength,
+    required bool uppercase,
+  }) {
+    return _callMap('bh_record_platform_batch', <String, Object?>{
+      'db': db,
+      'root': root,
+      'renames': renames,
+      'algorithms': algorithms,
+      'suffix_length': suffixLength,
+      'suffix_case': uppercase ? 'upper' : 'lower',
+    });
+  }
+
+  /// Mark a batch as undone in the log.
+  ///
+  /// Used after a platform backend has reversed the renames itself: the core
+  /// never saw them, so it cannot update the rows.
+  Map<String, Object?> markBatchUndone({
+    required String db,
+    required String batchId,
+  }) {
+    return _callMap('bh_mark_batch_undone', <String, Object?>{
+      'db': db,
+      'batch_id': batchId,
+    });
+  }
+
   /// Import a previously exported rename log.
   Map<String, Object?> importRenameLog({
     required String db,

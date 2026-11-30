@@ -307,6 +307,7 @@ class FakeBatchHashService implements BatchHashService {
     bool uppercase = true,
     bool strict = true,
     bool clearSuffix = false,
+    bool includeAlgorithmName = false,
   }) async {
     await Future<void>.delayed(const Duration(milliseconds: 5));
     final List<String> selected = algorithms.isEmpty

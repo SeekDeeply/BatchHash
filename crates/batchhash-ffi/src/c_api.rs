@@ -518,6 +518,46 @@ pub unsafe extern "C" fn bh_import_rename_log(request: *const c_char) -> *mut c_
     })
 }
 
+/// Record renames performed by a platform backend into the rename log.
+///
+/// Request: {"db": "...", "root": "...", "renames": [...], "algorithms": [...],
+/// "suffix_length": N, "suffix_case": "upper"}.
+/// Response data: {"batch_id": "...", "operations": M}.
+///
+/// The Android Storage Access Framework renames through its provider, so the
+/// core never performs those renames and cannot log them itself.
+///
+/// # Safety
+/// request must be a valid NUL-terminated UTF-8 string; the result must be freed
+/// with [bh_free].
+#[no_mangle]
+pub unsafe extern "C" fn bh_record_platform_batch(request: *const c_char) -> *mut c_char {
+    reply(|| {
+        let parsed: api::RecordPlatformBatchRequest = parse_request(request, false)?;
+        let recorded = api::record_platform_batch_request(&parsed)?;
+        serde_json::to_value(recorded).map_err(internal_error)
+    })
+}
+
+/// Mark every applied operation of a batch as undone.
+///
+/// Request: {"db": "...", "batch_id": "..."}.
+/// Response data: {"operations": M}.
+///
+/// Used after a platform backend reversed the renames itself.
+///
+/// # Safety
+/// request must be a valid NUL-terminated UTF-8 string; the result must be freed
+/// with [bh_free].
+#[no_mangle]
+pub unsafe extern "C" fn bh_mark_batch_undone(request: *const c_char) -> *mut c_char {
+    reply(|| {
+        let parsed: api::MarkBatchUndoneRequest = parse_request(request, false)?;
+        let marked = api::mark_batch_undone_request(&parsed)?;
+        serde_json::to_value(marked).map_err(internal_error)
+    })
+}
+
 /// Build canonical report JSON from entries the UI already holds.
 ///
 /// # Safety

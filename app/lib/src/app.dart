@@ -261,6 +261,7 @@ class _BatchHashAppState extends State<BatchHashApp> {
       // page clamps to that when rendering.
       length: length.clamp(0, kMaxRenameLength),
       uppercase: stored.renameUppercase ?? true,
+      includeAlgorithmName: stored.renameIncludeAlgorithmName ?? false,
       strict: stored.renameStrict ?? true,
     );
     _appState.exportSql.value = stored.exportSql ?? true;
@@ -291,6 +292,8 @@ class _BatchHashAppState extends State<BatchHashApp> {
           renameStrict: _appState.renameConfig.value.strict,
           exportSql: _appState.exportSql.value,
           renameUppercase: _appState.renameConfig.value.uppercase,
+          renameIncludeAlgorithmName:
+              _appState.renameConfig.value.includeAlgorithmName,
         ),
       );
     });

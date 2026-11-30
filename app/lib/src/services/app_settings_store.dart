@@ -55,6 +55,14 @@ class AppSettings {
   /// Whether the rename suffix was written uppercase.
   final bool? renameUppercase;
 
+  /// Whether a single-algorithm suffix names its algorithm.
+  ///
+  /// Null means never chosen, which reads as the default (off). Storing the
+  /// default explicitly would make it indistinguishable from a deliberate
+  /// choice of that same value, and a later default change would then silently
+  /// override the user.
+  final bool? renameIncludeAlgorithmName;
+
   /// There is deliberately no field for wallpaper dynamic colour: it is a
   /// build-time switch (`BatchHashApp.enableDynamicColor`), not a user setting,
   /// and storing a value nothing reads would look like a setting that works.
@@ -71,6 +79,7 @@ class AppSettings {
     bool? renameStrict,
     bool? exportSql,
     bool? renameUppercase,
+    bool? renameIncludeAlgorithmName,
   }) {
     return AppSettings(
       locale: locale ?? this.locale,
@@ -81,6 +90,8 @@ class AppSettings {
       renameStrict: renameStrict ?? this.renameStrict,
       exportSql: exportSql ?? this.exportSql,
       renameUppercase: renameUppercase ?? this.renameUppercase,
+      renameIncludeAlgorithmName:
+          renameIncludeAlgorithmName ?? this.renameIncludeAlgorithmName,
     );
   }
 
@@ -93,6 +104,8 @@ class AppSettings {
     if (renameStrict != null) 'rename_strict': renameStrict,
     if (exportSql != null) 'export_sql': exportSql,
     if (renameUppercase != null) 'rename_uppercase': renameUppercase,
+    if (renameIncludeAlgorithmName != null)
+      'rename_include_algorithm_name': renameIncludeAlgorithmName,
   };
 
   /// Decode a stored payload, ignoring any field that does not parse.
@@ -111,6 +124,8 @@ class AppSettings {
     final Object? renameStrict = raw['rename_strict'];
     final Object? exportSql = raw['export_sql'];
     final Object? renameUppercase = raw['rename_uppercase'];
+    final Object? renameIncludeAlgorithmName =
+        raw['rename_include_algorithm_name'];
     return AppSettings(
       locale: locale is String && locale.trim().isNotEmpty
           ? locale.trim()
@@ -132,6 +147,9 @@ class AppSettings {
       renameStrict: renameStrict is bool ? renameStrict : null,
       exportSql: exportSql is bool ? exportSql : null,
       renameUppercase: renameUppercase is bool ? renameUppercase : null,
+      renameIncludeAlgorithmName: renameIncludeAlgorithmName is bool
+          ? renameIncludeAlgorithmName
+          : null,
     );
   }
 }

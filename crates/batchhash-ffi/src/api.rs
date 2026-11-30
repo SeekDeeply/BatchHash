@@ -2352,6 +2352,48 @@ pub fn record_platform_batch_request(
     })
 }
 
+/// Mark every applied operation of a batch as undone.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct MarkBatchUndoneRequest {
+    /// Log database holding the batch.
+    pub db: String,
+    /// Batch to mark.
+    pub batch_id: String,
+}
+
+/// Result of [mark_batch_undone_request].
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct MarkBatchUndoneDto {
+    /// Operations moved to the undone state.
+    pub operations: u64,
+}
+
+/// Record that a batch has been reversed outside the core.
+///
+/// The Android Storage Access Framework undoes through its provider, so the
+/// core never performs those renames and cannot update the rows itself. Without
+/// this the log would keep claiming the files still carry the suffix.
+pub fn mark_batch_undone_request(
+    request: &MarkBatchUndoneRequest,
+) -> Result<MarkBatchUndoneDto, ApiError> {
+    let mut store =
+        LogStore::open(&request.db).map_err(|error| ApiError::new("log", error.to_string()))?;
+    let operations = store
+        .operations_for_batch(&request.batch_id)
+        .map_err(|error| ApiError::new("log", error.to_string()))?;
+    let mut marked: u64 = 0;
+    for operation in &operations {
+        if operation.state != OperationState::Applied {
+            continue;
+        }
+        store
+            .record_result(operation.id, "undone", None, OperationState::Undone)
+            .map_err(|error| ApiError::new("log", error.to_string()))?;
+        marked += 1;
+    }
+    Ok(MarkBatchUndoneDto { operations: marked })
+}
+
 /// Request for [build_report_request]: canonical report JSON from entries.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct BuildReportRequest {

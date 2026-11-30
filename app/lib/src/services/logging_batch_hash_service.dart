@@ -313,6 +313,7 @@ class LoggingBatchHashService implements BatchHashService {
     bool uppercase = true,
     bool strict = true,
     bool clearSuffix = false,
+    bool includeAlgorithmName = false,
   }) {
     return _record(
       'op.planRenames',
@@ -323,6 +324,7 @@ class LoggingBatchHashService implements BatchHashService {
         uppercase: uppercase,
         strict: strict,
         clearSuffix: clearSuffix,
+        includeAlgorithmName: includeAlgorithmName,
       ),
       // The log line names every algorithm written, not just the first: a
       // suffix carrying two digests is a different operation from one carrying

@@ -66,6 +66,8 @@ abstract class BatchHashService {
     bool uppercase = true,
     bool strict = true,
     bool clearSuffix = false,
+    /// Whether a single-algorithm suffix still names its algorithm.
+    bool includeAlgorithmName = false,
   });
 
   /// Apply [plan].

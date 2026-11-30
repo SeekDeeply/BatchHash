@@ -2,6 +2,42 @@
 
 所有重要变更记录在此文件。格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)。
 
+## [1.30.0] - 2026-11-30
+
+Android SAF 重命名接入历史记录与撤销；单算法可选标注算法名。
+
+### 新增
+
+- **SAF 重命名写入日志库**：`_executeSafRenames` 此前直接返回 `batchId: null`，历史页
+  看不到任何安卓批次。现在把成功的重命名写入 `<support>/saf/saf-rename.db`——
+  `content://` 根没有可放数据库的目录，因此统一放应用支持目录。历史页 `loadHistory()`
+  能正常扫描并展示，`_rememberRoot(treeUri, logDb:)` 记住归属。
+
+  写库失败不会把成功的重命名报成失败：日志是便利，丢了不该让用户以为什么都没发生。
+
+- **新增 FFI `bh_record_platform_batch`**：平台后端（此处只有 SAF）自己完成重命名，内核
+  看不到这些操作，无法自行记录。该接口按同一 schema 写入批次与操作行，状态记为
+  `applied`，因此历史、导出、撤销都与其他批次一致。
+
+  `root_kind` 记为 `saf`。刻意**不做** root 包含性校验：`content://` 树 URI 不是路径，
+  `starts_with` 会拒绝每一条记录。逐条安全校验（NUL、空路径、目录逃逸、跨目录）仍然执行。
+
+- **SAF 撤销**：`undoBatch` 检测到批次属于 `content://` 树时改走 provider，不再调用内核
+  `std::fs`（对 content 路径必然报无权限）。当前 document id 缺失时先 `listTree` 解析，
+  因为 id 可能跨重启变化而日志只存名称。**仅当全部文件都还原成功**才在日志中标记
+  `undone`——部分撤销会留下混合状态，标记完成会掩盖它。
+
+- **单算法可选标注算法名**：`RenameConfig` 新增 `includeAlgorithmName`（默认 `false`，
+  向后兼容），写名页新增开关。选中多于 1 个算法时开关保持开启且置灰锁定——多算法组合
+  组缺了算法名就无法解析回读，提供无效选项比显示为锁定更糟。
+
+  三处硬编码 `length > 1` 的判断全部改为 `length > 1 || includeAlgorithmName`：
+  `buildSuffixPayload`、`planRenames`、`buildSafRenamePlan`。
+
+### 修复
+
+- **`RenamePlanModel` 未携带该选择**：计划与执行必须写出同样的名字，因此新增字段随计划
+  传递，而不是在执行时重新读取配置。
 ## [1.29.0] - 2026-11-29
 
 Android SAF 写名打通，并修复真机验收发现的三处缺陷。

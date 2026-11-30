@@ -10,7 +10,9 @@ use std::io;
 use batchhash_core::pipeline::{run_batch, BatchRequest};
 use batchhash_core::scan::{scan, ScanOptions};
 use batchhash_hash::{FileIo, HashEntryOptions, HashOptions};
-use batchhash_rename::log_store::{apply_undo, LogStore, OperationState, UndoResultStatus};
+use batchhash_rename::log_store::{
+    apply_undo, BatchRecord, LogStore, OperationState, RenameOperation, UndoResultStatus,
+};
 use batchhash_rename::planner::{ExpectedHash, RenameRowStatus, StdFsBackend, StdRenameFs};
 use batchhash_rename::suffix::{MultiSuffixFormat, SuffixFormat, SuffixParseResult};
 use batchhash_report::format::{detect_report_format, export_report, import_report, ReportFormat};
@@ -2187,6 +2189,166 @@ pub fn import_rename_log_request(
         batches: summary.batches,
         operations: summary.operations,
         skipped: summary.skipped,
+    })
+}
+
+/// One rename that already happened outside the core.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct RecordedRenameDto {
+    /// Root-relative path before the rename.
+    pub original_path: String,
+    /// Root-relative path after the rename.
+    pub new_path: String,
+    /// Algorithm whose digest supplied the suffix.
+    pub algorithm: String,
+    /// Full lowercase hex digest, for later verification.
+    pub full_hash: String,
+    /// The suffix token written, without brackets.
+    pub suffix: String,
+}
+
+/// Record a batch that was performed by a platform backend.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct RecordPlatformBatchRequest {
+    /// Log database to write into.
+    pub db: String,
+    /// Batch root, used as the display label.
+    pub root: String,
+    /// Renames that succeeded.
+    pub renames: Vec<RecordedRenameDto>,
+    /// Algorithms the batch was planned with.
+    #[serde(default)]
+    pub algorithms: Vec<String>,
+    /// Suffix length in hex characters.
+    pub suffix_length: u8,
+    /// "upper" | "lower".
+    #[serde(default)]
+    pub suffix_case: Option<String>,
+}
+
+/// Result of [record_platform_batch_request].
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct RecordPlatformBatchDto {
+    /// Batch id assigned by the log.
+    pub batch_id: String,
+    /// Operations written.
+    pub operations: u64,
+}
+
+/// Record renames performed by a platform backend into the rename log.
+///
+/// The Android Storage Access Framework renames through the document provider,
+/// not through `std::fs`, so the pipeline never sees those renames and cannot
+/// log them itself. This is the entry point for that case: the caller reports
+/// what the provider did, and the rows are written with the same schema, so
+/// history, export and undo treat them like any other batch.
+///
+/// The root is stored as a display label only. Containment is deliberately not
+/// checked: a `content://` tree URI is not a path, so `starts_with` would
+/// reject every record. Per-record safety checks still run, because those hold
+/// regardless of the root form.
+pub fn record_platform_batch_request(
+    request: &RecordPlatformBatchRequest,
+) -> Result<RecordPlatformBatchDto, ApiError> {
+    if request.renames.is_empty() {
+        return Err(ApiError::invalid("renames must not be empty"));
+    }
+    let algorithms = if request.algorithms.is_empty() {
+        request
+            .renames
+            .iter()
+            .map(|rename| rename.algorithm.clone())
+            .collect::<Vec<String>>()
+    } else {
+        request.algorithms.clone()
+    };
+    let mut parsed_algorithms = Vec::with_capacity(algorithms.len());
+    for id in &algorithms {
+        let algorithm = AlgorithmId::from_stable_id(id)
+            .ok_or_else(|| ApiError::invalid(format!("unknown algorithm '{id}'")))?;
+        if !parsed_algorithms.contains(&algorithm) {
+            parsed_algorithms.push(algorithm);
+        }
+    }
+    let suffix_algorithm = request
+        .renames
+        .first()
+        .and_then(|rename| AlgorithmId::from_stable_id(&rename.algorithm))
+        .ok_or_else(|| ApiError::invalid("the first rename names no known algorithm"))?;
+    let suffix_case = match request.suffix_case.as_deref() {
+        None | Some("upper") => HexCase::Upper,
+        Some("lower") => HexCase::Lower,
+        Some(other) => {
+            return Err(ApiError::invalid(format!(
+                "invalid suffix case '{other}' (upper or lower)"
+            )))
+        }
+    };
+
+    let mut store =
+        LogStore::open(&request.db).map_err(|error| ApiError::new("log", error.to_string()))?;
+    // Built through the crate constructor so the id format and timestamp match
+    // every other batch, rather than being minted here.
+    let format = SuffixFormat {
+        length: request.suffix_length,
+        case: suffix_case,
+        algorithm: suffix_algorithm,
+        prefix_enabled: true,
+    };
+    let mut batch = BatchRecord::new(
+        request.root.clone(),
+        // The platform backend here is always the Storage Access Framework: it is
+        // the only caller. Recorded rather than guessed so a future reader can
+        // tell these rows from filesystem renames.
+        batchhash_types::RootKind::Saf,
+        parsed_algorithms,
+        format,
+    );
+    // The run already finished, so the batch is completed, not active.
+    batch.status = "completed".to_string();
+    let batch_id = batch.id.clone();
+    let created_at = batch.created_at.clone();
+    store
+        .create_batch(&batch)
+        .map_err(|error| ApiError::new("log", error.to_string()))?;
+
+    let mut written: u64 = 0;
+    for rename in &request.renames {
+        // The same safety rules every record obeys: no NUL, no empty path, no
+        // climbing out of the directory, no crossing into another one.
+        batchhash_rename::log_store::validate_rename_path_safety(
+            &rename.original_path,
+            &rename.new_path,
+        )
+        .map_err(|error| ApiError::new("log", error.to_string()))?;
+        let algorithm = AlgorithmId::from_stable_id(&rename.algorithm)
+            .ok_or_else(|| ApiError::invalid(format!("unknown algorithm '{}'", rename.algorithm)))?;
+        let operation_id = store
+            .insert_operation(&RenameOperation {
+                id: 0,
+                batch_id: batch_id.clone(),
+                original_path: rename.original_path.clone(),
+                new_path: rename.new_path.clone(),
+                algorithm,
+                full_hash: rename.full_hash.clone(),
+                suffix: rename.suffix.clone(),
+                op_type: "rename".to_string(),
+                result: None,
+                error_kind: None,
+                created_at: created_at.clone(),
+                undone_at: None,
+                state: OperationState::Pending,
+            })
+            .map_err(|error| ApiError::new("log", error.to_string()))?;
+        // Recorded as applied, not pending: the provider already did it.
+        store
+            .record_result(operation_id, "ok", None, OperationState::Applied)
+            .map_err(|error| ApiError::new("log", error.to_string()))?;
+        written += 1;
+    }
+    Ok(RecordPlatformBatchDto {
+        batch_id,
+        operations: written,
     })
 }
 

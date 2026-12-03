@@ -2,6 +2,33 @@
 
 所有重要变更记录在此文件。格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)。
 
+## [1.30.2] - 2026-12-03
+
+v1.30.1 把 `scanSource` 的清空插错了函数，导致 Android 上选完文件夹即无法计算。
+
+### 修复
+
+- **`_selectSafFolder` 误清 `scanSource`（严重）**：上一版为防止「旧 SAF 源污染普通文件
+  计算」而加的清空语句，锚点命中了 `_selectSafFolder` 内的相同代码块，插进了 SAF 分支
+  本身。结果选完文件夹就把刚设置的 `SafScanSource` 清零，点「开始计算」报
+  `cannot read batch root content://...`，`app.report.value` 始终为 `null`，导出菜单因此
+  看起来完全没反应。清空语句已移到 `_scanFiles`（普通文件扫描后）。
+
+- **导出失败无可见反馈**：`_exportQuick` 在 `report == null` 时静默返回，用户选完格式
+  什么都不发生。现在弹出「请先完成哈希计算再导出」。
+
+- **Android 导出错误只在页面顶部显示**：`_runAndroidExport` 的 catch 只写 `_error` 红框，
+  而导出按钮在页面底部，从那里看不到顶部错误框。现在同时弹 SnackBar。
+
+- **写名执行后共享状态未同步**：磁盘文件名已改变，`app.entries.value` 仍留旧名。切回
+  主页重算会去找不存在的旧文件，全部失败。现在执行成功后按 `plan.rows` 中 `ready` 行
+  的 `path -> targetPath` 更新条目，并清空已失效的 report（旧报告描述的旧名字，留着比
+  清掉更危险，因为它看起来仍然有效）。
+
+### 测试
+
+- `hash_scan_source_reset_test.dart` 重写为 4 条，核心断言**改为「SAF 扫描后
+  `scanSource` 必须仍是 `SafScanSource`」**——正是被两次改错的那个方向。
 ## [1.30.1] - 2026-11-30
 
 v1.30.0 真机实测暴露的两个 Bug 与一处布局。

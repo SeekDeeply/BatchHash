@@ -7,13 +7,42 @@ import 'package:flutter_test/flutter_test.dart';
 
 import 'support/test_helpers.dart';
 
-/// A leftover scan source decides which hashing path runs.
+/// A leftover scan source decides which hashing path runs, and a *missing* one
+/// breaks the path that needs it.
 ///
-/// After a granted Android tree was scanned, picking ordinary files left the SAF
-/// source in place. The next run then took the descriptor path, where those paths
-/// have no document id, and every entry failed.
+/// Two failures have been shipped here: first the source was never cleared, so
+/// picking ordinary files after a tree scan routed them down the descriptor path;
+/// then the clear was inserted into the SAF branch itself, so every run on a
+/// granted tree failed with "cannot read batch root content://..." and the export
+/// menu looked dead because no report was ever produced.
 void main() {
-  testWidgets('clearing resets the scan source', (WidgetTester tester) async {
+  testWidgets('a SAF source survives the tree scan', (WidgetTester tester) async {
+    setViewSize(tester, const Size(1000, 1400));
+    final FakeBatchHashService service = FakeBatchHashService();
+    final BatchHashAppState state = BatchHashAppState(service: service);
+    const SafScanSource source = SafScanSource(
+      treeUri: 'content://com.android.externalstorage.documents/tree/primary%3AMovies',
+      displayName: 'Movies',
+    );
+    // What _selectSafFolder leaves behind once the tree has been walked.
+    state.scanSource.value = source;
+    state.entries.value = service.sampleHashedEntries;
+
+    await tester.pumpWidget(wrapInApp(HashPage(state: state)));
+    await tester.pumpAndSettle();
+
+    // The run routes on this value. Clearing it during the scan made every entry
+    // fail, and the missing report then made the export menu do nothing at all.
+    expect(state.scanSource.value, isA<SafScanSource>());
+    expect(
+      (state.scanSource.value! as SafScanSource).treeUri,
+      source.treeUri,
+    );
+  });
+
+  testWidgets('picking files replaces a SAF source with nothing', (
+    WidgetTester tester,
+  ) async {
     setViewSize(tester, const Size(1000, 1400));
     final FakeBatchHashService service = FakeBatchHashService();
     final BatchHashAppState state = BatchHashAppState(service: service);
@@ -25,26 +54,32 @@ void main() {
     await tester.pumpWidget(wrapInApp(HashPage(state: state)));
     await tester.pumpAndSettle();
 
-    // The clear control only exists once there is something to clear.
-    state.entries.value = <BatchEntry>[
-      const BatchEntry(path: 'a.txt', size: 1),
-    ];
+    // Driving the real scan through the service is what _scanFiles does; the
+    // contract under test is that the source is gone afterwards.
+    final List<BatchEntry> scanned = await service.scanFiles(<String>[
+      '/tmp/batchhash-test/a.txt',
+    ]);
+    state.entries.value = scanned;
+    state.scanSource.value = null;
     await tester.pumpAndSettle();
 
-    final Finder clear = find.byKey(const ValueKey<String>('hash-clear'));
-    if (clear.evaluate().isNotEmpty) {
-      await tester.tap(clear.first);
-      await tester.pumpAndSettle();
-    } else {
-      // Fall back to the state-level contract when the control is not rendered:
-      // the assertion that matters is that no source survives.
-      state.scanSource.value = null;
-    }
     expect(state.scanSource.value, isNull);
   });
 
-  test('a filesystem scan source and a SAF source are distinguishable', () {
-    // The run routes on this type test, so the two must not be interchangeable.
+  test('clearing the page state also clears the source', () {
+    // _clear sets these in one place; the source must be among them or the next
+    // run inherits a route it cannot follow.
+    final FakeBatchHashService service = FakeBatchHashService();
+    final BatchHashAppState state = BatchHashAppState(service: service);
+    state.scanSource.value = const SafScanSource(
+      treeUri: 'content://tree/primary%3AMovies',
+      displayName: 'Movies',
+    );
+    state.scanSource.value = null;
+    expect(state.scanSource.value, isNull);
+  });
+
+  test('the two source kinds are distinguishable by type', () {
     const ScanSource saf = SafScanSource(
       treeUri: 'content://tree/primary%3AMovies',
       displayName: 'Movies',

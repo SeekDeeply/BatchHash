@@ -235,6 +235,41 @@ class _RenamePageState extends State<RenamePage> {
     return null;
   }
 
+  /// Replace the renamed entries in shared state with their new paths.
+  ///
+  /// Only entries the plan marked ready are touched: those are the ones the run
+  /// attempted, and a skipped or failed row keeps its original path. The report
+  /// is cleared rather than patched — it describes the old names, and a stale
+  /// report is worse than none because it still looks valid.
+  void _adoptRenamedPaths(RenamePlanModel plan) {
+    final Map<String, String> renamed = <String, String>{
+      for (final RenamePlanRowModel row in plan.rows)
+        if (row.status == RenameRowStatus.ready && row.targetPath != null)
+          row.path: row.targetPath!,
+    };
+    if (renamed.isEmpty) {
+      return;
+    }
+    final BatchHashAppState state = widget.state;
+    final List<BatchEntry> current = state.entries.value;
+    bool changed = false;
+    final List<BatchEntry> next = <BatchEntry>[];
+    for (final BatchEntry entry in current) {
+      final String? newPath = renamed[entry.path];
+      if (newPath == null) {
+        next.add(entry);
+        continue;
+      }
+      changed = true;
+      next.add(entry.copyWith(path: newPath));
+    }
+    if (!changed) {
+      return;
+    }
+    state.entries.value = next;
+    state.report.value = null;
+  }
+
   Future<void> _execute() async {
     final RenamePlanModel? plan = _plan;
     if (plan == null) {
@@ -250,6 +285,12 @@ class _RenamePageState extends State<RenamePage> {
           .executeRenames(plan);
       if (!mounted) {
         return;
+      }
+      if (result.applied > 0) {
+        // The names on disk changed. Leaving the old ones in shared state meant
+        // switching back to the hash page and running again tried to open files
+        // that no longer exist, and every entry failed.
+        _adoptRenamedPaths(plan);
       }
       // The record is what makes a later undo possible, so when the user asked
       // for it the copy goes beside the renamed files rather than only next to

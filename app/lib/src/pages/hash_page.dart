@@ -295,10 +295,10 @@ class _HashPageState extends State<HashPage> {
       });
       final BatchHashAppState app = widget.state;
       app.entries.value = scanned;
-      // An explicit file selection replaces whatever the previous scan was: a
-      // leftover SAF source sent the next run down the descriptor path, where
-      // these paths have no document id and every entry fails.
-      app.scanSource.value = null;
+      // The SAF source set above must survive: it is what routes the run down the
+      // descriptor path. Clearing it here made every run fail with
+      // "cannot read batch root content://...", and the missing report then made
+      // the export menu look dead.
       app.report.value = null;
       app.progress.value = null;
       app.elapsed.value = null;
@@ -364,6 +364,10 @@ class _HashPageState extends State<HashPage> {
         _scanning = false;
       });
       app.entries.value = scanned;
+      // An explicit file selection replaces whatever the previous scan was: a
+      // leftover SAF source would send the next run down the descriptor path,
+      // where these paths have no document id and every entry fails.
+      app.scanSource.value = null;
       app.report.value = null;
       app.progress.value = null;
       app.elapsed.value = null;
@@ -564,8 +568,20 @@ class _HashPageState extends State<HashPage> {
   }
 
   Future<void> _exportQuick(ReportFormat format) async {
+    if (_exporting) {
+      return;
+    }
     final ReportModel? report = widget.state.report.value;
-    if (report == null || _exporting) return;
+    if (report == null) {
+      // Silently returning made the menu look broken: the user picks a format and
+      // nothing happens at all, with no clue that the run has to finish first.
+      // The export control sits near the bottom of the page, so the error box at
+      // the top is not visible from there.
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(context.strings('hash.exportNeedsReport'))),
+      );
+      return;
+    }
     setState(() {
       _exporting = true;
     });
@@ -684,12 +700,18 @@ class _HashPageState extends State<HashPage> {
       if (!mounted) {
         return;
       }
+      final String message = context.strings(
+        'hash.exportFailed',
+        args: <String, String>{'error': '$error'},
+      );
       setState(() {
-        _error = context.strings(
-          'hash.exportFailed',
-          args: <String, String>{'error': '$error'},
-        );
+        _error = message;
       });
+      // Also shown as a snackbar: the error box is at the top of the page and the
+      // export control is at the bottom, so a top-only message reads as silence.
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(message)),
+      );
     }
   }
 

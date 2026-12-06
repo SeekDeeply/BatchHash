@@ -591,6 +591,7 @@ class LoggingBatchHashService implements BatchHashService {
     );
   }
 
+@override
   Future<RenameLogImportResult> importRenameLog(String json) {
     return _record(
       'op.importRenameLog',

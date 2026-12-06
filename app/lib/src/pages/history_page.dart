@@ -95,7 +95,7 @@ class _HistoryPageState extends State<HistoryPage> {
         _message = undone ? undoneMessage : rejectedMessage;
         _future = widget.service.loadHistory();
       });
-    } catch (_) {
+    } catch (error) {
       if (!mounted) {
         return;
       }
@@ -222,7 +222,7 @@ class _HistoryPageState extends State<HistoryPage> {
         _busy = false;
         _message = context.strings('rename.logExported');
       });
-    } catch (_) {
+    } catch (error) {
       if (!mounted) {
         return;
       }
@@ -274,7 +274,7 @@ class _HistoryPageState extends State<HistoryPage> {
         );
         _future = widget.service.loadHistory();
       });
-    } catch (_) {
+    } catch (error) {
       if (!mounted) {
         return;
       }

@@ -586,6 +586,7 @@ class FakeBatchHashService implements BatchHashService {
     return true;
   }
 
+@override
   Future<RenameLogImportResult> importRenameLog(String json) async {
     // Deliberately strict: a payload that is not a JSON array is rejected so a
     // wrong file cannot look like a successful, if empty, import.

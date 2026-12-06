@@ -837,10 +837,8 @@ impl LogStore {
             "DELETE FROM rename_operation WHERE batch_id = ?1",
             params![batch_id],
         )?;
-        let removed = transaction.execute(
-            "DELETE FROM batch WHERE id = ?1",
-            params![batch_id],
-        )?;
+        let removed =
+            transaction.execute("DELETE FROM batch WHERE id = ?1", params![batch_id])?;
         transaction.commit()?;
         Ok(removed > 0)
     }

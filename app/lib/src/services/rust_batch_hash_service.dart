@@ -1666,15 +1666,19 @@ class RustBatchHashService implements BatchHashService {
       if (batches == null) {
         return json;
       }
-      final List<Object?> kept = <Object?>[
-        for (final Object? entry in batches)
-          if (entry is Map<Object?, Object?> &&
-              entry['batch'] is Map<Object?, Object?> &&
-              batchIds.contains(
-                '${(entry['batch']! as Map<Object?, Object?>)['id']}',
-              ))
-            entry,
-      ];
+      final List<Object?> kept = <Object?>[];
+      for (final Object? entry in batches) {
+        if (entry is! Map<Object?, Object?>) {
+          continue;
+        }
+        final Object? batch = entry['batch'];
+        if (batch is! Map<Object?, Object?>) {
+          continue;
+        }
+        if (batchIds.contains('${batch['id']}')) {
+          kept.add(entry);
+        }
+      }
       decoded['batches'] = kept;
       return jsonEncode(decoded);
     } catch (_) {

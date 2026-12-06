@@ -539,6 +539,26 @@ pub unsafe extern "C" fn bh_record_platform_batch(request: *const c_char) -> *mu
     })
 }
 
+/// Delete one batch and its operations from the rename log.
+///
+/// Request: {"db": "...", "batch_id": "..."}.
+/// Response data: {"deleted": bool, "operations": M}.
+///
+/// Only the record is removed; files are untouched, and the batch can no longer
+/// be undone because the original names are gone with it.
+///
+/// # Safety
+/// request must be a valid NUL-terminated UTF-8 string; the result must be freed
+/// with [bh_free].
+#[no_mangle]
+pub unsafe extern "C" fn bh_delete_batch(request: *const c_char) -> *mut c_char {
+    reply(|| {
+        let parsed: api::DeleteBatchRequest = parse_request(request, false)?;
+        let deleted = api::delete_batch_request(&parsed)?;
+        serde_json::to_value(deleted).map_err(internal_error)
+    })
+}
+
 /// Mark every applied operation of a batch as undone.
 ///
 /// Request: {"db": "...", "batch_id": "..."}.

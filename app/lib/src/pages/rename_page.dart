@@ -108,15 +108,42 @@ class _RenamePageState extends State<RenamePage> {
 
   /// Whether the entries carry a digest for any writable algorithm.
   bool _hasUsableHashes(List<BatchEntry> entries) {
-    final Set<String> computed = <String>{
-      for (final BatchEntry entry in entries) ...entry.hashes.keys,
-    };
+    final Set<String> computed = _computedAlgorithms(entries);
     for (final AlgorithmInfo info in kSuffixUsableAlgorithms) {
       if (computed.contains(info.id)) {
         return true;
       }
     }
     return false;
+  }
+
+  /// Every algorithm the entries actually carry a digest for.
+  Set<String> _computedAlgorithms(List<BatchEntry> entries) {
+    return <String>{
+      for (final BatchEntry entry in entries) ...entry.hashes.keys,
+    };
+  }
+
+  /// Whether the entries are hashed, but only with algorithms that cannot name
+  /// a file.
+  ///
+  /// SHA-512/224, Keccak, SHAKE, Streebog, Whirlpool, Skein, Groestl and JH are
+  /// content digests only: their registry entry says `suffix_usable: false`,
+  /// because a truncated token of those widths is ambiguous with other
+  /// algorithms of the same hex length. Telling the user to "run the hash first"
+  /// when they just did is the wrong advice — the fix is to add one writable
+  /// algorithm on the hash page, not to run it again.
+  bool _onlyUnwritableHashes(List<BatchEntry> entries) {
+    final Set<String> computed = _computedAlgorithms(entries);
+    if (computed.isEmpty) {
+      return false;
+    }
+    for (final AlgorithmInfo info in kSuffixUsableAlgorithms) {
+      if (computed.contains(info.id)) {
+        return false;
+      }
+    }
+    return true;
   }
 
   /// The effective algorithm list for both the UI and the request.
@@ -219,7 +246,20 @@ class _RenamePageState extends State<RenamePage> {
   ///
   /// Every row of one plan shares a root, so the first ready row names it. A
   /// plan with nothing ready has no target and returns null.
-  static String? _renameTargetDirectory(RenamePlanModel plan) {
+  /// Absolute directory holding the first file the plan would rename.
+  ///
+  /// Plan rows are root-relative, so the bare parent (`文件夹`) is not a usable
+  /// destination: on Android it resolves against `/`, which is read-only, and the
+  /// copy fails with EROFS while the rename itself succeeded. The scanned root has
+  /// to be joined back on.
+  ///
+  /// Null for a granted tree: a `content://` URI has no directory this app may
+  /// write a database into, so no copy is attempted there.
+  String? _renameTargetDirectory(RenamePlanModel plan) {
+    final String root = widget.state.service.lastScannedRoot;
+    if (root.isEmpty || root.startsWith('content://')) {
+      return null;
+    }
     for (final RenamePlanRowModel row in plan.rows) {
       if (row.status != RenameRowStatus.ready) {
         continue;
@@ -227,10 +267,12 @@ class _RenamePageState extends State<RenamePage> {
       final int slash = row.path.lastIndexOf('/');
       final int backslash = row.path.lastIndexOf('\\');
       final int cut = slash > backslash ? slash : backslash;
-      if (cut <= 0) {
-        return null;
+      final String relative = cut <= 0 ? '' : row.path.substring(0, cut);
+      if (relative.isEmpty) {
+        return root;
       }
-      return row.path.substring(0, cut);
+      final String separator = root.endsWith('/') ? '' : '/';
+      return '$root$separator$relative';
     }
     return null;
   }
@@ -692,7 +734,11 @@ class _RenamePageState extends State<RenamePage> {
                           const SizedBox(width: 8),
                           Expanded(
                             child: Text(
-                              context.strings('rename.needHashes'),
+                              context.strings(
+                                _onlyUnwritableHashes(entries)
+                                    ? 'rename.hashesNotWritable'
+                                    : 'rename.needHashes',
+                              ),
                               style: Theme.of(context).textTheme.bodySmall,
                             ),
                           ),

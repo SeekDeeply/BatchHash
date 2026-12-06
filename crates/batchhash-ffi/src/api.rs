@@ -2353,6 +2353,45 @@ pub fn record_platform_batch_request(
     })
 }
 
+/// Delete one batch and its operations from the log.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct DeleteBatchRequest {
+    /// Log database holding the batch.
+    pub db: String,
+    /// Batch to delete.
+    pub batch_id: String,
+}
+
+/// Result of [delete_batch_request].
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct DeleteBatchDto {
+    /// Whether a batch was removed.
+    pub deleted: bool,
+    /// Operations removed with it.
+    pub operations: u64,
+}
+
+/// Remove one batch from the log.
+///
+/// Only the record is removed; the files are not touched, and a batch that was
+/// applied cannot be undone afterwards because the row holding the original name
+/// is gone. Callers are expected to confirm before calling this.
+pub fn delete_batch_request(request: &DeleteBatchRequest) -> Result<DeleteBatchDto, ApiError> {
+    let mut store =
+        LogStore::open(&request.db).map_err(|error| ApiError::new("log", error.to_string()))?;
+    let operations = store
+        .operations_for_batch(&request.batch_id)
+        .map_err(|error| ApiError::new("log", error.to_string()))?;
+    let count = u64::try_from(operations.len()).unwrap_or(u64::MAX);
+    let deleted = store
+        .delete_batch(&request.batch_id)
+        .map_err(|error| ApiError::new("log", error.to_string()))?;
+    Ok(DeleteBatchDto {
+        deleted,
+        operations: if deleted { count } else { 0 },
+    })
+}
+
 /// Mark every applied operation of a batch as undone.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct MarkBatchUndoneRequest {

@@ -575,15 +575,22 @@ class LoggingBatchHashService implements BatchHashService {
   }
 
   @override
-  Future<String?> exportRenameLog() {
+  Future<String?> exportRenameLog({Set<String>? batchIds}) {
     return _record(
       'op.exportRenameLog',
-      () => inner.exportRenameLog(),
+      () => inner.exportRenameLog(batchIds: batchIds),
       detail: (String? json) => json == null ? 'none' : '${json.length} bytes',
     );
   }
 
   @override
+  Future<bool> deleteRenameBatch(String batchId) {
+    return _record(
+      'op.deleteRenameBatch',
+      () => inner.deleteRenameBatch(batchId),
+    );
+  }
+
   Future<RenameLogImportResult> importRenameLog(String json) {
     return _record(
       'op.importRenameLog',

@@ -325,6 +325,17 @@ class BatchHashNative {
     });
   }
 
+  /// Delete one batch and its operations from the log.
+  Map<String, Object?> deleteBatch({
+    required String db,
+    required String batchId,
+  }) {
+    return _callMap('bh_delete_batch', <String, Object?>{
+      'db': db,
+      'batch_id': batchId,
+    });
+  }
+
   /// Mark a batch as undone in the log.
   ///
   /// Used after a platform backend has reversed the renames itself: the core

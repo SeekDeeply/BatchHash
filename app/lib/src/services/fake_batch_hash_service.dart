@@ -575,13 +575,17 @@ class FakeBatchHashService implements BatchHashService {
   }
 
   @override
-  Future<String?> exportRenameLog() async {
+  Future<String?> exportRenameLog({Set<String>? batchIds}) async {
     // A JSON array keeps the demo payload self-describing, and an empty log
     // still exports: "I have nothing" is a valid answer, not a failure.
     return '[${_renameLog.join(',')}]';
   }
 
   @override
+  Future<bool> deleteRenameBatch(String batchId) async {
+    return true;
+  }
+
   Future<RenameLogImportResult> importRenameLog(String json) async {
     // Deliberately strict: a payload that is not a JSON array is rejected so a
     // wrong file cannot look like a successful, if empty, import.

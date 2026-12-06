@@ -477,8 +477,12 @@ class _ComparePageState extends State<ComparePage> {
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: <Widget>[
           tabs,
+          // One scroll for the whole panel. The panel used to end in an
+          // Expanded list, which on a short viewport collapsed to nothing: the
+          // text fields and buttons above it consumed the height, so the diff
+          // rows sat in a zero-pixel sliver that could not be reached at all.
           Expanded(
-            child: Padding(
+            child: SingleChildScrollView(
               padding: const EdgeInsets.all(16),
               child: TextComparePanel(service: widget.state.service),
             ),

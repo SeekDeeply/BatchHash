@@ -207,7 +207,11 @@ abstract class BatchHashService {
   /// Optional on the interface: a service that has no log (the demo one, or a
   /// build without persistence) returns null and the UI hides the action
   /// instead of offering a button that cannot work.
-  Future<String?> exportRenameLog();
+  /// Export the rename log as portable JSON.
+  ///
+  /// [batchIds] narrows the document to those batches; omitting it exports the
+  /// whole log.
+  Future<String?> exportRenameLog({Set<String>? batchIds});
 
   /// Copy the rename log into [directory], returning the written path.
   ///
@@ -220,4 +224,10 @@ abstract class BatchHashService {
   /// Returns what was restored. Throws when [json] is not a log document,
   /// because silently importing nothing would look like success.
   Future<RenameLogImportResult> importRenameLog(String json);
+
+  /// Delete one batch from the rename log.
+  ///
+  /// The files are untouched; only the record goes. Returns whether a batch was
+  /// removed.
+  Future<bool> deleteRenameBatch(String batchId);
 }

@@ -27,6 +27,12 @@ dependencies:
   # SHA-256 for the optional digest suffix on exported file names.
   crypto: ^3.0.8
   path_provider: ^2.1.4
+  # Opening the project URL. There was deliberately no launcher dependency
+  # before, so desktop shelled out and mobile simply gave up and printed the
+  # URL in a snackbar, which read as a broken button. Capped below 6.4.0 for
+  # the same reason as the other pins: newer releases move their Flutter floor
+  # past the 3.24.5 CI pins.
+  url_launcher: ">=6.2.0 <6.4.0"
   # Desktop window sizing. Same trap as dynamic_color above, twice over:
   # 0.6.0 requires Flutter >=3.47 outright, and 0.5.x declares flutter >=3.3.0
   # yet calls Color.withValues() in virtual_window_frame.dart, an API that only

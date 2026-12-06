@@ -319,16 +319,25 @@ class _TextComparePanelState extends State<TextComparePanel> {
           ),
         ],
         const SizedBox(height: 12),
-        Expanded(
-          child: !_compared
-              ? Center(
-                  child: Text(
-                    context.strings('compare.textEmpty'),
-                    style: theme.textTheme.bodyMedium,
-                  ),
-                )
-              : ListView.builder(
+        // Not Expanded, and not independently scrollable: the panel is placed
+        // inside one scroll view by the page. An Expanded here needed bounded
+        // height, and when the fields above it used the whole viewport it
+        // collapsed to zero — the diff was rendered but unreachable.
+        if (!_compared)
+          Padding(
+            padding: const EdgeInsets.symmetric(vertical: 24),
+            child: Center(
+              child: Text(
+                context.strings('compare.textEmpty'),
+                style: theme.textTheme.bodyMedium,
+              ),
+            ),
+          )
+        else
+          ListView.builder(
                   key: const ValueKey<String>('text-compare-rows'),
+                  shrinkWrap: true,
+                  physics: const NeverScrollableScrollPhysics(),
                   itemCount: _rows.length,
                   itemBuilder: (BuildContext context, int index) {
                     final TextDiffRow row = _rows[index];
@@ -379,11 +388,11 @@ class _TextComparePanelState extends State<TextComparePanel> {
                     );
                   },
                 ),
-        ),
       ],
     );
   }
 }
+
 /// Digests of the two compared texts, side by side.
 ///
 /// Shown under the diff summary so a user can confirm integrity without

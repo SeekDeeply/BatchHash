@@ -1633,7 +1633,7 @@ class RustBatchHashService implements BatchHashService {
   }
 
   @override
-  Future<String?> exportRenameLog() async {
+  Future<String?> exportRenameLog({Set<String>? batchIds}) async {
     final String? db = await _resolveLogDb();
     if (db == null || db.isEmpty) {
       return null;
@@ -1642,12 +1642,49 @@ class RustBatchHashService implements BatchHashService {
     // The native side returns the encoded document under `json`; anything else
     // means the core answered in a shape this build does not understand, which
     // must surface as "no export" rather than as an empty file.
-    return data['json'] as String?;
+    final String? json = data['json'] as String?;
+    if (json == null || batchIds == null || batchIds.isEmpty) {
+      return json;
+    }
+    return _filterArchiveBatches(json, batchIds);
+  }
+
+  /// Keep only [batchIds] in an archive document.
+  ///
+  /// Filtering here rather than in the core keeps the archive format in one
+  /// place: the document is already the portable shape, so removing entries from
+  /// its `batches` array produces another valid document that imports cleanly.
+  /// A document this build cannot parse is returned unchanged rather than
+  /// silently truncated.
+  String? _filterArchiveBatches(String json, Set<String> batchIds) {
+    try {
+      final Object? decoded = jsonDecode(json);
+      if (decoded is! Map<String, Object?>) {
+        return json;
+      }
+      final List<Object?>? batches = decoded['batches'] as List<Object?>?;
+      if (batches == null) {
+        return json;
+      }
+      final List<Object?> kept = <Object?>[
+        for (final Object? entry in batches)
+          if (entry is Map<Object?, Object?> &&
+              entry['batch'] is Map<Object?, Object?> &&
+              batchIds.contains(
+                '${(entry['batch']! as Map<Object?, Object?>)['id']}',
+              ))
+            entry,
+      ];
+      decoded['batches'] = kept;
+      return jsonEncode(decoded);
+    } catch (_) {
+      return json;
+    }
   }
 
   @override
   Future<RenameLogImportResult> importRenameLog(String json) async {
-    final String? db = await _resolveLogDb();
+    final String? db = await _logDbForImport();
     if (db == null || db.isEmpty) {
       throw StateError('no rename log database');
     }
@@ -1660,6 +1697,23 @@ class RustBatchHashService implements BatchHashService {
       operations: (data['operations'] as num?)?.toInt() ?? 0,
       skipped: (data['skipped'] as num?)?.toInt() ?? 0,
     );
+  }
+
+  @override
+  Future<bool> deleteRenameBatch(String batchId) async {
+    final String? db = _batchLogPaths[batchId] ?? await _resolveLogDb();
+    if (db == null || db.isEmpty) {
+      return false;
+    }
+    final Map<String, Object?> data = native.deleteBatch(
+      db: db,
+      batchId: batchId,
+    );
+    final bool deleted = data['deleted'] == true;
+    if (deleted) {
+      _batchLogPaths.remove(batchId);
+    }
+    return deleted;
   }
 
   @override
@@ -1818,6 +1872,31 @@ class RustBatchHashService implements BatchHashService {
   /// The caller may be looking at a batch discovered through history rather
   /// than through this session, so a remembered root's log counts too; the
   /// first existing candidate wins.
+  /// Log database to import into, creating one when none exists.
+  ///
+  /// [_resolveLogDb] only returns a database that is already on disk, which is
+  /// right for undo (there is nothing to undo without a log) but wrong for
+  /// import: importing is exactly how a user restores history after clearing app
+  /// data, and that is the one case where no log exists yet. Returning null there
+  /// surfaced as "Bad state: no rename log database" at the moment the user tried
+  /// to recover.
+  Future<String?> _logDbForImport() async {
+    final String? existing = await _resolveLogDb();
+    if (existing != null && existing.isNotEmpty) {
+      return existing;
+    }
+    final Directory base =
+        await (_supportDirectory?.call() ?? getApplicationSupportDirectory());
+    final Directory dir = Directory('${base.path}/log');
+    if (!dir.existsSync()) {
+      await dir.create(recursive: true);
+    }
+    final String db = '${dir.path}/rename.db';
+    // Remembered so a later undo finds it without a scan.
+    _logDbPath = db;
+    return db;
+  }
+
   Future<String?> _resolveLogDb() async {
     final explicit = _logDbPath;
     if (explicit != null && explicit.isNotEmpty) {

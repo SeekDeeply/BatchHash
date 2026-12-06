@@ -820,6 +820,31 @@ impl LogStore {
         }
     }
 
+    /// Delete one batch and every operation that belongs to it.
+    ///
+    /// Returns whether a batch row was actually removed. The operations are
+    /// deleted first so a foreign-key constraint cannot leave orphan rows behind
+    /// on a database that enforces them.
+    ///
+    /// The files on disk are untouched: this removes the record, and with it the
+    /// only place the original names were stored, so the batch can no longer be
+    /// undone afterwards.
+    pub fn delete_batch(&mut self, batch_id: &str) -> Result<bool, LogError> {
+        let transaction = self
+            .conn
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        transaction.execute(
+            "DELETE FROM rename_operation WHERE batch_id = ?1",
+            params![batch_id],
+        )?;
+        let removed = transaction.execute(
+            "DELETE FROM batch WHERE id = ?1",
+            params![batch_id],
+        )?;
+        transaction.commit()?;
+        Ok(removed > 0)
+    }
+
     /// Build a newest-first undo plan for one batch.
     ///
     /// Only applied operations are candidates. A row is [`UndoStatus::Ready`]

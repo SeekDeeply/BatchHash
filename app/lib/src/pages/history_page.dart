@@ -29,6 +29,12 @@ class _HistoryPageState extends State<HistoryPage> {
   bool _busy = false;
   String? _message;
 
+  /// Batches ticked for a selective export or delete.
+  ///
+  /// Empty means "everything", which is what the plain export and the undo
+  /// buttons already act on. A non-empty set narrows both actions to it.
+  final Set<String> _selected = <String>{};
+
   @override
   void initState() {
     super.initState();
@@ -103,6 +109,64 @@ class _HistoryPageState extends State<HistoryPage> {
     }
   }
 
+  /// Delete one batch after confirming.
+  ///
+  /// The files are not touched, but the record holds the only copy of the
+  /// original names, so the batch can never be undone afterwards. That is worth
+  /// one confirmation.
+  Future<void> _delete(HistoryBatchModel batch) async {
+    final bool confirmed =
+        await showDialog<bool>(
+          context: context,
+          builder: (BuildContext context) => AlertDialog(
+            title: Text(context.strings('history.deleteTitle')),
+            content: Text(context.strings('history.deleteBody')),
+            actions: <Widget>[
+              TextButton(
+                onPressed: () => Navigator.of(context).pop(false),
+                child: Text(context.strings('common.cancel')),
+              ),
+              FilledButton(
+                onPressed: () => Navigator.of(context).pop(true),
+                child: Text(context.strings('history.delete')),
+              ),
+            ],
+          ),
+        ) ??
+        false;
+    if (!confirmed || !mounted) {
+      return;
+    }
+    setState(() {
+      _busy = true;
+      _message = null;
+    });
+    try {
+      final bool deleted = await widget.service.deleteRenameBatch(batch.id);
+      if (!mounted) {
+        return;
+      }
+      setState(() {
+        _busy = false;
+        _selected.remove(batch.id);
+        _message = deleted
+            ? context.strings('history.deleteDone')
+            : context.strings('history.deleteFailed');
+        if (deleted) {
+          _future = widget.service.loadHistory();
+        }
+      });
+    } catch (_) {
+      if (!mounted) {
+        return;
+      }
+      setState(() {
+        _busy = false;
+        _message = context.strings('history.deleteFailed');
+      });
+    }
+  }
+
   /// Write the log to a JSON file the user picks.
   ///
   /// The export is the payload a future import reads back, so it is written as
@@ -113,7 +177,11 @@ class _HistoryPageState extends State<HistoryPage> {
       _message = null;
     });
     try {
-      final String? json = await widget.service.exportRenameLog();
+      // A non-empty selection narrows the document to those batches; an empty
+      // one means everything, which is what the button did before.
+      final String? json = await widget.service.exportRenameLog(
+        batchIds: _selected.isEmpty ? null : _selected,
+      );
       if (!mounted) {
         return;
       }
@@ -325,11 +393,33 @@ class _HistoryPageState extends State<HistoryPage> {
                           );
                           return Card(
                             child: ListTile(
-                              leading: Icon(
-                                batch.undone ? Icons.undo : Icons.history,
-                                color: batch.undone
-                                    ? scheme.outline
-                                    : scheme.tertiary,
+                              leading: Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: <Widget>[
+                                  Checkbox(
+                                    key: ValueKey<String>(
+                                      'history-select-${batch.id}',
+                                    ),
+                                    value: _selected.contains(batch.id),
+                                    onChanged: (bool? checked) {
+                                      setState(() {
+                                        if (checked == true) {
+                                          _selected.add(batch.id);
+                                        } else {
+                                          _selected.remove(batch.id);
+                                        }
+                                      });
+                                    },
+                                  ),
+                                  Icon(
+                                    batch.undone
+                                        ? Icons.undo
+                                        : Icons.history,
+                                    color: batch.undone
+                                        ? scheme.outline
+                                        : scheme.tertiary,
+                                  ),
+                                ],
                               ),
                               // The folder is what the user remembers; the
                               // batch id is a UUID they never saw. Only a log
@@ -355,13 +445,33 @@ class _HistoryPageState extends State<HistoryPage> {
                                       label: context.strings('history.undone'),
                                       color: scheme.outline,
                                     )
-                                  : TextButton(
-                                      onPressed: _busy
-                                          ? null
-                                          : () => _undo(batch),
-                                      child: Text(
-                                        context.strings('history.undo'),
-                                      ),
+                                  : Row(
+                                      mainAxisSize: MainAxisSize.min,
+                                      children: <Widget>[
+                                        TextButton(
+                                          onPressed: _busy
+                                              ? null
+                                              : () => _undo(batch),
+                                          child: Text(
+                                            context.strings('history.undo'),
+                                          ),
+                                        ),
+                                        IconButton(
+                                          key: ValueKey<String>(
+                                            'history-delete-${batch.id}',
+                                          ),
+                                          tooltip: context.strings(
+                                            'history.delete',
+                                          ),
+                                          icon: const Icon(
+                                            Icons.delete_outline,
+                                            size: 20,
+                                          ),
+                                          onPressed: _busy
+                                              ? null
+                                              : () => _delete(batch),
+                                        ),
+                                      ],
                                     ),
                             ),
                           );

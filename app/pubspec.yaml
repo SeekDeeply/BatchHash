@@ -1,7 +1,7 @@
 name: batchhash
 description: BatchHash - cross-platform batch file hashing and verification.
 publish_to: 'none'
-version: 1.30.2+48
+version: 1.31.0+49
 
 environment:
   sdk: ">=3.5.0 <4.0.0"

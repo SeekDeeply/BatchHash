@@ -7,7 +7,7 @@ import 'package:url_launcher/url_launcher.dart';
 /// A compile-time constant because reading the real package version would need
 /// a package_info plugin; bump it together with `version:` in pubspec.yaml so
 /// the About page and the first-run record never disagree.
-const String kAppVersion = '1.30.2';
+const String kAppVersion = '1.31.0';
 
 /// Project repository the Star buttons point at.
 const String kProjectUrl = 'https://github.com/SeekDeeply/BatchHash';

@@ -2,6 +2,52 @@
 
 所有重要变更记录在此文件。格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)。
 
+## [1.31.0] - 2026-12-06
+
+真机反馈 7 项：对比页无法滚动、GitHub 按钮不跳转、写名提示误导、记录无法删除、写名记录未落盘、导入报错。
+
+### 修复
+
+- **对比页文本对比无法滚动（严重）**：`TextComparePanel` 以 `Column` + 末尾 `Expanded(ListView)`
+  结尾，而页面把它放进无高度约束的 `Padding`。上方两个 8 行文本框与按钮占满视口后，
+  `Expanded` 塌缩为零高——差异行其实渲染了，但永远看不到。改为页面提供唯一滚动容器，
+  面板内部列表用 `shrinkWrap` + `NeverScrollableScrollPhysics` 融入同一滚动。
+
+- **GitHub 按钮不跳转浏览器**：`openProjectUrl` 原先刻意不依赖 `url_launcher`，桌面走
+  `Process.run` 调系统 opener，移动端直接 `return false`，调用方于是弹出显示 URL 的
+  SnackBar——用户看到的就是「点了按钮只弹出一串网址」。新增 `url_launcher`（锁
+  `>=6.2.0 <6.4.0`，与其它依赖同样受 Flutter 3.24.5 约束），全平台统一走
+  `launchUrl(mode: externalApplication)`，桌面 shell 作为兜底保留。
+
+- **写名页提示误导**：SHA-512/224、Keccak、SHAKE、Streebog、Whirlpool、Skein、Grøstl、
+  JH 等 24 个算法在注册表中是 `suffix_usable: false`（截断 token 与同长度算法歧义，
+  见 `docs/algorithm-registry.md`），因此无法写名。原提示统一说「请先在首页完成计算」，
+  但用户已经算过了，建议是错的。新增 `rename.hashesNotWritable`，明确说明这些算法只能
+  做内容校验，并指引额外勾选一个可写名算法（BLAKE3 / SHA-256 / MD5）。
+
+- **写名记录未落到目标目录（并伴随 EROFS 报错）**：`_renameTargetDirectory` 返回的是
+  计划行的**根相对**父目录（如 `文件夹`）。在 Android 上该相对路径解析为 `/文件夹`，
+  只读分区，复制失败并报 `errno = 30`，而重命名本身已成功。现在拼回 `lastScannedRoot`
+  得到绝对路径；SAF 树（`content://`）直接返回 null，因为那里没有可写目录。
+
+- **清空数据后导入写名记录报错**：`importRenameLog` 用 `_resolveLogDb`，它只返回**已存在**
+  的数据库（撤销场景正确，导入场景错误——导入正是清空数据后恢复历史的唯一途径）。
+  新增 `_logDbForImport`，无库时在 `<support>/log/rename.db` 创建。
+
+### 新增
+
+- **重命名记录支持删除**：历史页每条记录新增删除按钮，二次确认后调用新增的
+  `bh_delete_batch`（`LogStore::delete_batch` 先删操作再删批次，避免外键残留）。
+  只删记录，不动文件；确认文案明确说明删除后无法撤销——原始文件名的唯一副本就在记录里。
+
+- **导出支持按记录选择**：历史页每条记录前新增勾选框。未勾选时导出全部（原行为），
+  勾选后只导出所选批次——`exportRenameLog({batchIds})` 在 Dart 侧过滤归档的 `batches`
+  数组，产出仍是可正常导入的合法文档。
+
+### 测试
+
+- `history_delete_and_export_test.dart`：断言归档过滤按 `batches[i].batch.id` 读取，
+  并显式断言扁平读取 `batches[i].id` 为 null——钉住嵌套结构。
 ## [1.30.2] - 2026-12-03
 
 v1.30.1 把 `scanSource` 的清空插错了函数，导致 Android 上选完文件夹即无法计算。
